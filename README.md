@@ -4,28 +4,15 @@ A compact dark-mode desktop dashboard for a MikroTik router on Windows.
 It polls SNMP once per second and shows CPU, RAM, temperature, voltage,
 active users, rolling ping latency/loss and two scrolling traffic charts.
 
-```
-┌──────────────────────────────────────────────────────────────────────────┐
-│ MikroTik Real-Time Monitor            [● ONLINE]        UPTIME 3d 04:12  │
-│ MIKROTIK-ROUTER1 · 192.168.88.1                                          │
-├───────────────────────┬──────────────────────────────────────────────────┤
-│ SYSTEM                │ ● UPLINK ether1              [LINK 1.0 Gbps]     │
-│ CPU LOAD        23%   │ RX 45.2 Mbps   TX 9.4 Mbps                       │
-│ ▓▓▓▓▓▓░░░░░░░░░░░░░░  │        ╱╲    ╱╲___╱╲                             │
-│ MEM USED        54%   │  ___╱  ╲__╱        ╲___                          │
-│ ▓▓▓▓▓▓▓▓▓▓▓░░░░░░░░░  │                                                  │
-│ TEMP 41.2 °C  VOLT 23.8 V │ ● SFP+ sfp1               [LINK 10.0 Gbps]  │
-│                       │ RX 120.4 Mbps  TX 22.1 Mbps                      │
-│ LATENCY      60s window│       ╱╲╱╲                                       │
-│ Google DNS   8.8.8.8  │  ____╱    ╲___                                   │
-│ AVG 12.4 ms   LOSS 0.0%│                                                 │
-│ Game Server  1.1.1.1  │                                                  │
-│ AVG 18.7 ms   LOSS 1.7%│                                                 │
-│                       │                                                  │
-│ ACTIVE USERS          │                                                  │
-│ 42                    │                                                  │
-└───────────────────────┴──────────────────────────────────────────────────┘
-```
+## Screenshots
+
+### Live dashboard
+
+![MikroTik Real-Time Monitor dashboard](assets/dashboard-preview.png)
+
+### Login and profile setup
+
+![Login SNMP Mikrotik setup screen](assets/setup-preview.png)
 
 ## Requirements
 
