@@ -77,6 +77,50 @@ def test_header_settings_button_forwards_to_monitor_window():
     assert seen == [1]
 
 
+def test_header_icon_buttons_stay_icon_only_and_same_height():
+    app = QApplication.instance() or QApplication([])
+    header = HeaderBar(AppConfig())
+
+    icon_buttons = (
+        header.pause_btn,
+        header.fullscreen_btn,
+        header.settings_btn,
+        header.setup_btn,
+    )
+    assert all(button.text() == "" for button in icon_buttons)
+    assert all(not button.icon().isNull() for button in icon_buttons)
+    assert all(button.minimumHeight() == 28 for button in (
+        header.pause_btn,
+        header.scale_btn,
+        header.fullscreen_btn,
+        header.settings_btn,
+        header.setup_btn,
+    ))
+    assert all(button.maximumHeight() == 28 for button in (
+        header.pause_btn,
+        header.scale_btn,
+        header.fullscreen_btn,
+        header.settings_btn,
+        header.setup_btn,
+    ))
+    assert all(button.toolTip() for button in icon_buttons)
+
+
+def test_pause_button_keeps_icon_only_label_when_toggled():
+    app = QApplication.instance() or QApplication([])
+    config = AppConfig()
+    window = MonitorWindow(config, MonitorState(config))
+
+    window.toggle_pause()
+    assert window.header.pause_btn.text() == ""
+    assert window.header.pause_btn.toolTip() == "Resume updates"
+
+    window.toggle_pause()
+    assert window.header.pause_btn.text() == ""
+    assert window.header.pause_btn.toolTip() == "Pause updates"
+    window._timer.stop()
+
+
 def test_controller_rebuilds_dashboard_on_live_apply(monkeypatch, tmp_path):
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(main_module.MonitorWindow, "start", lambda self, demo=False: None)
@@ -105,5 +149,5 @@ def test_header_button_order_places_settings_before_disconnect():
 
     layout = header.layout()
     assert not header.settings_btn.isHidden()
-    assert header.settings_btn.text() == "Settings"
+    assert header.settings_btn.text() == ""
     assert layout.indexOf(header.settings_btn) < layout.indexOf(header.setup_btn)

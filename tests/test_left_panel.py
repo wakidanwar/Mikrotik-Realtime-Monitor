@@ -1,22 +1,26 @@
 """Left-panel widgets: log rows and latency rows with missing samples."""
 
 import os
+import threading
+import time
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QApplication
 
 import app.ui as ui_module
-from app.alarms import AlarmRule, AlarmSettings, rule_matches
+from app.alarms import AlarmRule, AlarmSettings, DEFAULT_ALARM_SOUND, rule_matches
 from app.collector import MonitorState
-from app.config import AppConfig
+from app.config import ApiConfig, AppConfig
 from app.ping import PingStats
-from app.routeros_api import ApiReading
+from app.routeros_api import ActiveUser, ApiReading, RouterOsApi
 from app.ui import (
     LogDetailWindow,
     MonitorWindow,
     PingRow,
+    UserDetailPanel,
     _filter_logs,
     _format_log_entry,
     _full_log_line,
@@ -60,7 +64,7 @@ def test_detail_window_keeps_full_time_and_message():
     assert window.table.rowCount() == 1
     assert window.table.item(0, 0).text() == "2026-11-26 09:12:04"
     assert window.table.item(0, 2).text().endswith("must stay intact")
-    assert window.title_bar.context_label.text() == "1 entries"
+    assert window.log_count_label.text() == "1 entries"
 
 
 def test_ping_row_handles_no_samples_yet():
@@ -141,11 +145,18 @@ def test_alarm_sounds_once_per_new_radius_log(monkeypatch):
     config = AppConfig()
     state = MonitorState(config)
     window = MonitorWindow(config, state)
+    window.alarm_settings = AlarmSettings(log_rules=[
+        AlarmRule(
+            id="radius",
+            phrase="radius server is not responding",
+            sound=DEFAULT_ALARM_SOUND,
+        )
+    ])
 
     state.set_logs([{"time": "09:12:04", "message": "RADIUS server is not responding"}])
     window._update_logs(state.snapshot())
     window._update_logs(state.snapshot())
-    assert calls == ["bundled:assets/audio-alarm.mp3"]
+    assert calls == [DEFAULT_ALARM_SOUND]
 
     window.alarm_btn.setChecked(False)
     assert window.alarm_btn.text() == "Alarm off"
@@ -218,6 +229,206 @@ def test_users_card_breaks_down_sessions_and_dhcp_usage():
     assert "170/200 IPs" in window.dhcp_warning.text()
 
 
+def test_users_card_exposes_view_buttons_when_api_is_enabled():
+    app = QApplication.instance() or QApplication([])
+    config = AppConfig()
+    config.router.api.enabled = True
+    state = MonitorState(config)
+    window = MonitorWindow(config, state)
+
+    assert window.pppoe_view_btn.isEnabled()
+    assert window.hotspot_view_btn.isEnabled()
+    assert window.pppoe_view_btn.toolTip() == "View PPPoE users"
+    assert window.hotspot_view_btn.toolTip() == "View HotSpot users"
+
+
+def test_view_user_details_stays_in_dashboard_window_and_back_returns(monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    poll_started = threading.Event()
+    release_poll = threading.Event()
+
+    def slow_list_active_users(self, service, **kwargs):
+        poll_started.set()
+        release_poll.wait(2)
+        return []
+
+    monkeypatch.setattr(RouterOsApi, "list_active_users", slow_list_active_users)
+    config = AppConfig()
+    config.router.api.enabled = True
+    window = MonitorWindow(config, MonitorState(config))
+    window.show()
+    app.processEvents()
+
+    window.pppoe_view_btn.click()
+    app.processEvents()
+    panel = window._user_detail_panels["pppoe"]
+
+    assert window.page_stack.currentWidget() is panel
+    assert panel.window() is window
+    assert not panel.isWindow()
+    assert panel._poll_worker is not None
+    assert panel._poll_worker.isRunning()
+    assert poll_started.wait(1)
+    poll_worker = panel._poll_worker
+
+    started = time.monotonic()
+    panel.back_btn.click()
+    app.processEvents()
+
+    assert window.page_stack.currentWidget() is window.dashboard_page
+    assert time.monotonic() - started < 0.5
+    assert poll_worker.is_stopping
+    release_poll.set()
+    assert poll_worker.wait(1000)
+    app.processEvents()
+    assert panel._poll_worker is None
+    window.close()
+
+
+def test_pppoe_poll_displays_sessions_before_loading_interface_stats(monkeypatch):
+    session_rows_ready = threading.Event()
+    interface_stats_started = threading.Event()
+    finish_interface_stats = threading.Event()
+    users = [ActiveUser("pppoe", "*1", "client", "10.0.0.1")]
+
+    def list_active_users(self, service, *, include_interface_stats):
+        assert include_interface_stats is False
+        return users
+
+    def add_interface_counters(self, rows):
+        interface_stats_started.set()
+        finish_interface_stats.wait(2)
+        return [ActiveUser("pppoe", "*1", "client", "10.0.0.1", 200, 300)]
+
+    monkeypatch.setattr(RouterOsApi, "list_active_users", list_active_users)
+    monkeypatch.setattr(RouterOsApi, "add_pppoe_interface_counters", add_interface_counters)
+    worker = ui_module.ActiveUserPollWorker(
+        "192.0.2.1", ApiConfig(enabled=True), "pppoe",
+    )
+    worker.result.connect(
+        lambda rows: session_rows_ready.set() if rows and rows[0].tx_bytes is None else None,
+        Qt.DirectConnection,
+    )
+    worker.start()
+
+    try:
+        assert session_rows_ready.wait(1)
+        assert interface_stats_started.wait(1)
+    finally:
+        finish_interface_stats.set()
+        worker.stop()
+        assert worker.wait(1000)
+
+
+def test_user_detail_sorts_counters_numerically(monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    second_poll = threading.Event()
+    poll_count = [0]
+
+    def fake_list_active_users(self, service, **kwargs):
+        poll_count[0] += 1
+        if poll_count[0] >= 2:
+            second_poll.set()
+        return []
+
+    monkeypatch.setattr(RouterOsApi, "list_active_users", fake_list_active_users)
+    window = UserDetailPanel("192.0.2.1", ApiConfig(enabled=True), "pppoe")
+    window.set_users([
+        ActiveUser("pppoe", "*1", "slow", "10.0.0.1", tx_bytes=200, rx_bytes=300),
+        ActiveUser("pppoe", "*2", "fast", "10.0.0.2", tx_bytes=2000, rx_bytes=1000),
+    ], now=10.0)
+    existing_name_item = window.table.item(0, 0)
+    window.set_users([
+        ActiveUser("pppoe", "*1", "slow", "10.0.0.1", tx_bytes=300, rx_bytes=500),
+        ActiveUser("pppoe", "*2", "fast", "10.0.0.2", tx_bytes=3000, rx_bytes=2000),
+    ], now=12.0)
+    assert window.table.item(0, 0) is existing_name_item
+
+    window.table.sortItems(5, Qt.AscendingOrder)
+    assert window.table.item(0, 0).text() == "slow"
+    assert window.table.item(0, 5).text() == "400 bps"
+    window.table.sortItems(5, Qt.DescendingOrder)
+    assert window.table.item(0, 0).text() == "fast"
+    assert window.table.item(0, 5).text() == "4.0 Kbps"
+    assert window.table.item(0, 2).text() == "2.9 KiB"
+    assert window.table.horizontalHeaderItem(2).text() == "Stats Tx"
+    assert window.table.horizontalHeaderItem(3).text() == "Stats Rx"
+    assert window.table.horizontalHeaderItem(4).text() == "Rx Rate"
+    assert window.table.horizontalHeaderItem(5).text() == "Tx Rate"
+    window.show()
+    app.processEvents()
+    assert second_poll.wait(2.5)
+    assert window._poll_worker is not None
+    assert window._poll_worker.interval_seconds == 1.0
+    assert window._poll_worker.isRunning()
+    window.table.selectRow(0)
+    assert window.reconnect_btn.isEnabled()
+    poll_worker = window._poll_worker
+    window.close()
+    assert poll_worker.wait(1000)
+    app.processEvents()
+    assert window._poll_worker is None
+
+
+def test_user_details_paginate_and_sort_user_names_naturally_for_both_services():
+    app = QApplication.instance() or QApplication([])
+    for service in ("pppoe", "hotspot"):
+        window = UserDetailPanel("192.0.2.1", ApiConfig(enabled=True), service)
+        initial = [
+            ActiveUser(service, f"*{index}", f"user-{index}", f"10.0.0.{index + 1}", 0, 0)
+            for index in range(25)
+        ]
+        updated = [
+            ActiveUser(
+                service, f"*{index}", f"user-{index}",
+                f"10.0.0.{index + 1}", (index + 1) * 1000, (index + 1) * 500,
+            )
+            for index in range(25)
+        ]
+        window.set_users(initial, now=1.0)
+        window.set_users(updated, now=2.0)
+
+        assert window.table.rowCount() == 10
+        assert window.table.item(0, 0).text() == "user-0"
+        assert window.table.item(2, 0).text() == "user-2"
+        assert window.table.horizontalHeader().sortIndicatorSection() == 0
+        assert window.table.horizontalHeader().sortIndicatorOrder() == Qt.AscendingOrder
+        assert [window.page_size_combo.itemText(index) for index in range(3)] == [
+            "10", "15", "20",
+        ]
+        assert not window.previous_page_btn.isEnabled()
+        assert window.next_page_btn.isEnabled()
+
+        window.next_page_btn.click()
+        assert window.table.rowCount() == 10
+        assert window.table.item(0, 0).text() == "user-10"
+        assert window.previous_page_btn.isEnabled()
+        assert window.page_label.text() == "Showing 11–20 of 25 · Page 2 of 3"
+
+        window.next_page_btn.click()
+        assert window.table.rowCount() == 5
+        assert window.table.item(0, 0).text() == "user-20"
+        assert not window.next_page_btn.isEnabled()
+        window.previous_page_btn.click()
+        assert window.table.item(0, 0).text() == "user-10"
+
+        window.page_size_combo.setCurrentText("15")
+        assert window.table.rowCount() == 15
+        assert window.page_label.text() == "Showing 1–15 of 25 · Page 1 of 2"
+        window.next_page_btn.click()
+        assert window.table.rowCount() == 10
+
+        window.page_size_combo.setCurrentText("20")
+        assert window.table.rowCount() == 20
+        assert window.page_label.text() == "Showing 1–20 of 25 · Page 1 of 2"
+        window.next_page_btn.click()
+        assert window.table.rowCount() == 5
+        window.close()
+        window.deleteLater()
+        QApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        app.processEvents()
+
+
 def test_users_card_has_no_warning_when_pool_is_healthy():
     app = QApplication.instance() or QApplication([])
     config = AppConfig()
@@ -229,6 +440,25 @@ def test_users_card_has_no_warning_when_pool_is_healthy():
 
     assert window.dhcp_pct.text() == "25%"
     assert window.dhcp_warning.text() == "50/200 IPs"
+
+
+def test_router_status_and_uptime_are_combined_in_system_widget():
+    app = QApplication.instance() or QApplication([])
+    config = AppConfig()
+    state = MonitorState(config)
+    window = MonitorWindow(config, state)
+
+    assert window.header.pill.isHidden()
+    assert window.header.uptime_widget.isHidden()
+    now = time.monotonic()
+    state._mark_ok("snmp", now)
+    state._uptime_s = 86_400
+    state._uptime_ts = now
+
+    window._refresh()
+
+    assert "ONLINE" in window.system_status.text()
+    assert "UPTIME 1d 00:00:00" in window.system_status.text()
 
 
 def test_logs_card_shows_empty_state_when_api_is_off():

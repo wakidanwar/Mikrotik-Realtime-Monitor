@@ -2,35 +2,7 @@
 from __future__ import annotations
 import os
 import re
-# -- information strip (the real title bar belongs to the OS) --------------
-from PySide6.QtWidgets import QHBoxLayout as _HBox, QLabel as _QLabel, QWidget
-
-
-class TitleBar(QWidget):
-    """Non-interactive context strip; window controls are native OS buttons."""
-
-    def __init__(self, title: str, context: str = "", parent=None):
-        super().__init__(parent)
-        self.setObjectName("titleBar")
-        self.setFixedHeight(34)
-        layout = _HBox(self)
-        layout.setContentsMargins(10, 0, 6, 0)
-        layout.setSpacing(8)
-        icon = _QLabel()
-        icon.setFixedSize(16, 16)
-        import qtawesome as _qta
-        icon.setPixmap(_qta.icon("fa5s.chart-line", color="#38bdf8").pixmap(14, 14))
-        layout.addWidget(icon)
-        title_lbl = _QLabel(title)
-        title_lbl.setObjectName("titleBarTitle")
-        layout.addWidget(title_lbl)
-        self.context_label = _QLabel(context)
-        self.context_label.setObjectName("titleBarContext")
-        layout.addWidget(self.context_label)
-        layout.addStretch(1)
-
-    def set_context(self, text: str):
-        self.context_label.setText(text)
+from pathlib import Path
 
 """PySide6 dashboard with pyqtgraph traffic charts (Winbox v4 dark theme)."""
 
@@ -42,14 +14,14 @@ from collections import deque
 import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import (
-    QEasingCurve, QPoint, QPropertyAnimation, QSize, Qt, QTimer,
+    QEasingCurve, QPoint, QPropertyAnimation, QSize, Qt, QThread, QTimer,
     QUrl, QVariantAnimation, Signal,
 )
 from PySide6.QtGui import QBrush, QColor, QFont, QLinearGradient
 from PySide6.QtWidgets import (
-    QAbstractItemView, QDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
-    QListWidget, QListWidgetItem, QMainWindow, QMenu, QProgressBar, QPushButton,
-    QScrollArea, QStyle, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QAbstractItemView, QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+    QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QProgressBar, QPushButton,
+    QScrollArea, QStackedWidget, QStyle, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from app.alarms import (
@@ -57,13 +29,14 @@ from app.alarms import (
     evaluate_entries,
 )
 from app.collector import InterfaceReading, MonitorState, Snapshot, build_collectors
-from app.config import AppConfig, InterfaceConfig, PingTargetConfig
+from app.config import ApiConfig, AppConfig, InterfaceConfig, PingTargetConfig
 from app.paths import resource_path, user_path
 from app.metrics import (
-    format_axis_ago, format_axis_clock, format_bps, format_bps_axis,
+    compute_bps, format_axis_ago, format_axis_clock, format_bps, format_bps_axis,
     format_uptime, median_filter, nice_ceiling, robust_peak, smooth_series,
 )
 from app.ping import PingStats
+from app.routeros_api import ActiveUser, RouterOsApi
 import qtawesome as qta
 
 try:
@@ -115,8 +88,11 @@ QFrame#accentCard {{ background-color: {PANEL}; border: 1px solid {TX}; border-r
 QLabel#pingName {{ color: {TEXT}; font-size: 11px; font-weight: 600; }}
 QLabel#chartTitle {{ color: {TEXT}; font-size: 12px; font-weight: 700; letter-spacing: 0.4px; }}
 QLabel#footer {{ color: {MUTED}; font-size: 10px; font-family: {FONT_MONO}; }}
-QLineEdit, QSpinBox, QComboBox {{ background-color: {INPUT_BG}; color: {TEXT}; border: 1px solid {BORDER}; border-radius: 6px; padding: 4px 8px; font-size: 11px; }}
-QLineEdit:focus, QSpinBox:focus, QComboBox:focus {{ border: 1px solid {ACCENT}; background-color: {INPUT_BG}; }}
+QLineEdit, QAbstractSpinBox, QSpinBox, QDoubleSpinBox, QComboBox {{ background-color: {INPUT_BG}; color: {TEXT}; border: 1px solid {BORDER}; border-radius: 6px; padding: 4px 8px; font-size: 11px; selection-background-color: {ACCENT}; selection-color: #ffffff; }}
+QLineEdit:focus, QAbstractSpinBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {{ border: 1px solid {ACCENT}; background-color: {INPUT_BG}; }}
+QAbstractSpinBox::up-button, QAbstractSpinBox::down-button, QSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{ width: 16px; border: none; background: #243047; }}
+QAbstractSpinBox::up-arrow, QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{ image: none; border-left: 4px solid transparent; border-right: 4px solid transparent; border-bottom: 5px solid {MUTED}; width: 0; height: 0; }}
+QAbstractSpinBox::down-arrow, QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{ image: none; border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 5px solid {MUTED}; width: 0; height: 0; }}
 QComboBox {{ combobox-popup: 0; }}
 QComboBox::drop-down {{ border: none; width: 20px; }}
 QComboBox QAbstractItemView {{
@@ -154,16 +130,13 @@ QLabel#setupHintText {{ color: #bae6fd; font-size: 11px; }}
 QLabel#emptyState {{ color: #94a3b8; font-size: 11px; padding: 4px 0; }}
 QProgressBar {{ background-color: {INPUT_BG}; border: 1px solid {BORDER}; border-radius: 4px; text-align: center; color: {TEXT}; font-family: {FONT_MONO}; font-size: 10px; }}
 QProgressBar::chunk {{ background-color: {ACCENT}; border-radius: 3px; }}
-QGroupBox {{ border: 1px solid {BORDER}; border-radius: 8px; margin-top: 10px; font-weight: 600; padding-top: 14px; background-color: #131b2e; }}
-QGroupBox::title {{ subcontrol-origin: margin; subcontrol-position: top left; left: 12px; padding: 0 6px; color: {TX}; font-size: 11px; font-weight: 700; background-color: transparent; }}
+QGroupBox {{ border: 1px solid #334155; border-radius: 10px; margin-top: 16px; font-weight: 600; padding: 16px 8px 8px; background-color: #131b2e; }}
+QGroupBox::title {{ subcontrol-origin: border; subcontrol-position: top left; top: -8px; left: 12px; padding: 2px 8px; color: {TX}; font-size: 11px; font-weight: 700; background-color: #131b2e; border-radius: 4px; }}
 QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; border: none; }}
 QScrollBar:vertical {{ background: {BG}; width: 8px; margin: 0; }}
 QScrollBar::handle:vertical {{ background: #334155; border-radius: 4px; min-height: 24px; }}
 QScrollBar::handle:vertical:hover {{ background: #475569; }}
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
-QFrame#titleBar {{ background-color: #080c14; border-bottom: 2px solid {ACCENT}; }}
-QLabel#titleBarTitle {{ color: {TEXT}; font-size: 12px; font-weight: 600; }}
-QLabel#titleBarContext {{ color: {MUTED}; font-size: 11px; font-family: {FONT_MONO}; }}
 """
 
 
@@ -214,7 +187,7 @@ def _separator() -> QFrame:
 
 
 class CollapsibleCard(QFrame):
-    """Folds a dashboard widget into a single icon button with hover tooltip."""
+    """Folds a dashboard widget while reusing one button for collapse and expand."""
 
     toggled = Signal(bool, bool)
 
@@ -234,16 +207,26 @@ class CollapsibleCard(QFrame):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        self.bar = QWidget()
-        self.bar.setFixedHeight(26)
-        bar_layout = QHBoxLayout(self.bar)
-        bar_layout.setContentsMargins(0, 0, 6, 2)
-        bar_layout.setSpacing(0)
-        bar_layout.addStretch(1)
+        body_layout = body.layout()
+        if body_layout is None:
+            body_layout = QVBoxLayout(body)
+        first_item = body_layout.itemAt(0)
+        self.header_layout = first_item.layout() if first_item is not None else None
+        if self.header_layout is None:
+            self.header_layout = QHBoxLayout()
+            body_layout.insertLayout(0, self.header_layout)
+
+        self.collapsed_bar = QWidget()
+        self.collapsed_bar.setFixedHeight(34)
+        collapsed_layout = QHBoxLayout(self.collapsed_bar)
+        collapsed_layout.setContentsMargins(4, 0, 4, 0)
+        collapsed_layout.setSpacing(0)
+        self.collapsed_bar.hide()
+
         self.toggle_btn = QPushButton()
         self.toggle_btn.setIcon(qta.icon("fa5s.chevron-up", color="#cbd5e1"))
-        self.toggle_btn.setIconSize(QSize(12, 12))
-        self.toggle_btn.setFixedSize(22, 22)
+        self.toggle_btn.setIconSize(QSize(10, 10))
+        self.toggle_btn.setFixedSize(18, 18)
         self.toggle_btn.setStyleSheet(
             "QPushButton { background-color: #1e293b; color: #e2e8f0; "
             "border: 1px solid #475569; border-radius: 4px; "
@@ -252,18 +235,10 @@ class CollapsibleCard(QFrame):
         )
         self.toggle_btn.setToolTip(f"Collapse {title}")
         self.toggle_btn.clicked.connect(self.toggle)
-        bar_layout.addWidget(self.toggle_btn)
-        root.addWidget(self.bar)
+        self.header_layout.addWidget(self.toggle_btn)
+        root.addWidget(self.collapsed_bar)
         root.addWidget(body)
-
-        self.icon_btn = QPushButton()
-        self.icon_btn.setIcon(qta.icon(icon_name, color=ACCENT))
-        self.icon_btn.setIconSize(QSize(16, 16))
-        self.icon_btn.setFixedSize(36, 36)
-        self.icon_btn.setToolTip(f"{title} — {description} (klik untuk expand)")
-        self.icon_btn.clicked.connect(self.toggle)
-        self.icon_btn.hide()
-        root.addWidget(self.icon_btn)
+        self._icon_name = icon_name
 
     def _paint(self, hovered: bool) -> None:
         color = ACCENT if hovered else "transparent"
@@ -292,15 +267,22 @@ class CollapsibleCard(QFrame):
             return
         self._collapsed = collapsed
         self._animate_flag = animate
+        self._move_toggle_button(collapsed)
         if not animate:
             self._finish(collapsed)
             return
         if collapsed:
-            target = 44
+            self.collapsed_bar.show()
+            self.toggle_btn.setFixedSize(30, 30)
+            self.toggle_btn.setIconSize(QSize(16, 16))
+            self.toggle_btn.setIcon(qta.icon(self._icon_name, color=ACCENT))
+            target = 36
         else:
-            self.icon_btn.hide()
-            self.bar.show()
+            self.collapsed_bar.hide()
             self.body.show()
+            self.toggle_btn.setFixedSize(18, 18)
+            self.toggle_btn.setIconSize(QSize(10, 10))
+            self.toggle_btn.setIcon(qta.icon("fa5s.chevron-up", color="#cbd5e1"))
             target = self.sizeHint().height()
         anim = QPropertyAnimation(self, b"maximumHeight")
         anim.setDuration(240)
@@ -315,17 +297,28 @@ class CollapsibleCard(QFrame):
         self._anim = None
         self.setMinimumHeight(0)
         self.setMaximumHeight(16777215)
-        self.bar.setVisible(not collapsed)
+        self.collapsed_bar.setVisible(collapsed)
         self.body.setVisible(not collapsed)
-        self.icon_btn.setVisible(collapsed)
-        self.toggle_btn.setIcon(
-            qta.icon(
-                "fa5s.chevron-down" if collapsed else "fa5s.chevron-up",
-                color="#cbd5e1",
-            )
-        )
+        if collapsed:
+            self.toggle_btn.setFixedSize(30, 30)
+            self.toggle_btn.setIconSize(QSize(16, 16))
+            self.toggle_btn.setIcon(qta.icon(self._icon_name, color=ACCENT))
+        else:
+            self.toggle_btn.setFixedSize(18, 18)
+            self.toggle_btn.setIconSize(QSize(10, 10))
+            self.toggle_btn.setIcon(qta.icon("fa5s.chevron-up", color="#cbd5e1"))
         self.toggle_btn.setToolTip(f"{'Expand' if collapsed else 'Collapse'} {self.title}")
         self.toggled.emit(collapsed, getattr(self, "_animate_flag", True))
+
+    def _move_toggle_button(self, collapsed: bool) -> None:
+        if collapsed:
+            self.header_layout.removeWidget(self.toggle_btn)
+            self.toggle_btn.setParent(self.collapsed_bar)
+            self.collapsed_bar.layout().addWidget(self.toggle_btn, 0, Qt.AlignLeft)
+        else:
+            self.collapsed_bar.layout().removeWidget(self.toggle_btn)
+            self.toggle_btn.setParent(self.body)
+            self.header_layout.addWidget(self.toggle_btn)
 
 
 def _short_log_time(text) -> str:
@@ -368,7 +361,7 @@ def _filter_logs(entries, query: str) -> list:
 
 
 class AlarmPlayer:
-    """Plays a bundled MP3 once without blocking the UI."""
+    """Plays an audio file once without blocking the UI."""
 
     def __init__(self, parent=None):
         self.player = QMediaPlayer(parent)
@@ -376,11 +369,14 @@ class AlarmPlayer:
         self.player.setAudioOutput(self.audio)
         self.audio.setVolume(1.0)
         self.player.mediaStatusChanged.connect(self._on_status)
+        self.player.errorOccurred.connect(self._on_error)
+        self.last_error = ""
 
     def play(self, path, times: int = 1) -> None:
         self._remaining = times
+        self.last_error = ""
         self.player.stop()
-        self.player.setSource(QUrl.fromLocalFile(str(path)))
+        self.player.setSource(QUrl.fromLocalFile(str(Path(path).resolve())))
         self.player.play()
 
     def _on_status(self, status) -> None:
@@ -389,20 +385,25 @@ class AlarmPlayer:
             self.player.setPosition(0)
             self.player.play()
 
+    def _on_error(self, error, error_string: str) -> None:
+        self.last_error = error_string or str(error)
+
 
 _alarm_player = None
 _warning_player = None
 
 
-def _play_audio_once(path, holder_name: str) -> None:
+def _play_audio_once(path, holder_name: str) -> bool:
     holder = globals().get(holder_name)
-    if path is not None and path.exists() and QMediaPlayer is not None:
+    if path is not None and path.is_file():
+        if QMediaPlayer is None:
+            return False
         if holder is None:
             from PySide6.QtWidgets import QApplication
             holder = AlarmPlayer(QApplication.instance())
             globals()[holder_name] = holder
         holder.play(path, 1)
-        return
+        return True
 
     # Fallback when the audio file or multimedia backend is unavailable.
     def fallback_beep():
@@ -423,22 +424,30 @@ def _play_audio_once(path, holder_name: str) -> None:
                     pass
 
             QTimer.singleShot(0, win_beep)
-            return
+            return False
         except Exception:
             pass
     QTimer.singleShot(0, fallback_beep)
+    return False
 
 
-def _play_sound(choice: str, holder_name: str = "_alarm_player") -> None:
+def _play_sound(choice: str, holder_name: str = "_alarm_player") -> bool:
     """Play a bundled or user-uploaded sound; fall back to a beep if missing."""
     choice = choice or ""
     if choice.startswith("bundled:"):
-        path = resource_path(choice.split(":", 1)[1])
+        relative = choice.split(":", 1)[1]
+        path = resource_path(relative)
+        if not path.is_file():
+            legacy_path = resource_path(f"assets/Sounds/{Path(relative).name}")
+            if legacy_path.is_file():
+                path = legacy_path
     elif choice.startswith("custom:"):
         path = user_path(choice.split(":", 1)[1])
+    elif choice.replace("\\", "/").startswith("alarms/"):
+        path = user_path(choice)
     else:
         path = None
-    _play_audio_once(path, holder_name)
+    return _play_audio_once(path, holder_name)
 
 
 def _play_alarm() -> None:
@@ -534,6 +543,27 @@ class StatusPill(QLabel):
         self.setStyleSheet(
             f"background: {INPUT_BG}; color: {color}; border: 1px solid {color}; "
             "border-radius: 6px; padding: 3px 10px; font-size: 10px; font-weight: 700; letter-spacing: 0.5px;"
+        )
+
+
+class SystemStatusLabel(QLabel):
+    def __init__(self):
+        super().__init__()
+        self.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.setTextFormat(Qt.RichText)
+        self.setStyleSheet("font-size: 9px;")
+        self.set_state("CONNECTING", None)
+
+    def set_state(self, state: str, uptime_s: float | None) -> None:
+        state = (state or "WAITING").upper()
+        color = {
+            "ONLINE": GREEN,
+            "DEGRADED": AMBER,
+            "OFFLINE": RED,
+        }.get(state, MUTED)
+        self.setText(
+            f'<span style="color:{color};font-weight:700;">{state}</span>'
+            f'<span style="color:{MUTED};"> · UPTIME {format_uptime(uptime_s)}</span>'
         )
 
 
@@ -888,13 +918,19 @@ class HeaderBar(QFrame):
         layout.addLayout(titles)
         layout.addStretch(1)
 
-        self.pause_btn = QPushButton("Pause")
+        control_height = 28
+        self.pause_btn = QPushButton()
         self.pause_btn.setIcon(qta.icon("fa5s.pause", color="#dee2e6"))
+        self.pause_btn.setToolTip("Pause updates")
+        self.pause_btn.setAccessibleName("Pause updates")
+        self.pause_btn.setFixedSize(34, control_height)
+        self.pause_btn.setStyleSheet("QPushButton { padding: 3px; }")
         self.pause_btn.clicked.connect(self.pause_clicked.emit)
         layout.addWidget(self.pause_btn, 0, Qt.AlignVCenter)
 
         self.scale_btn = QPushButton("100%")
         self.scale_btn.setToolTip("UI scale")
+        self.scale_btn.setFixedHeight(control_height)
         self.scale_menu = QMenu(self.scale_btn)
         for percent in (75, 85, 100, 110, 125):
             action = self.scale_menu.addAction(f"{percent}%")
@@ -904,22 +940,31 @@ class HeaderBar(QFrame):
 
         self.fullscreen_btn = QPushButton()
         self.fullscreen_btn.setIcon(qta.icon("fa5s.expand", color="#dee2e6"))
-        self.fullscreen_btn.setFixedSize(32, 26)
+        self.fullscreen_btn.setFixedSize(34, control_height)
         self.fullscreen_btn.setToolTip("Toggle fullscreen")
+        self.fullscreen_btn.setAccessibleName("Toggle fullscreen")
+        self.fullscreen_btn.setStyleSheet("QPushButton { padding: 3px; }")
         self.fullscreen_btn.clicked.connect(self._toggle_fullscreen)
         layout.addWidget(self.fullscreen_btn, 0, Qt.AlignVCenter)
 
-        self.settings_btn = QPushButton("Settings")
+        self.settings_btn = QPushButton()
         self.settings_btn.setIcon(qta.icon("fa5s.cog", color="#38bdf8"))
+        self.settings_btn.setToolTip("Settings")
+        self.settings_btn.setAccessibleName("Settings")
+        self.settings_btn.setFixedSize(34, control_height)
+        self.settings_btn.setStyleSheet("QPushButton { padding: 3px; }")
         self.settings_btn.clicked.connect(self.settings_clicked.emit)
         layout.addWidget(self.settings_btn, 0, Qt.AlignVCenter)
 
-        self.setup_btn = QPushButton("Disconnect")
+        self.setup_btn = QPushButton()
         self.setup_btn.setIcon(qta.icon("fa5s.power-off", color="#f87171"))
+        self.setup_btn.setToolTip("Disconnect from router")
+        self.setup_btn.setAccessibleName("Disconnect from router")
+        self.setup_btn.setFixedSize(34, control_height)
         self.setup_btn.setStyleSheet(
             "QPushButton { background: #1e293b; color: #f87171; border: 1px solid #7f1d1d; "
-            "border-radius: 6px; padding: 4px 12px; font-weight: 600; } "
-            "QPushButton:hover { background: #dc2626; color: #ffffff; border-color: #ef4444; }"
+            "border-radius: 6px; padding: 3px; font-weight: 600; } "
+            "QPushButton:hover { background: #334155; border-color: #ef4444; }"
         )
         self.setup_btn.clicked.connect(self.setup_clicked.emit)
         layout.addWidget(self.setup_btn, 0, Qt.AlignVCenter)
@@ -927,7 +972,9 @@ class HeaderBar(QFrame):
         self.pill = StatusPill()
         layout.addWidget(self.pill, 0, Qt.AlignVCenter)
 
-        uptime = QVBoxLayout()
+        self.uptime_widget = QWidget()
+        uptime = QVBoxLayout(self.uptime_widget)
+        uptime.setContentsMargins(0, 0, 0, 0)
         uptime.setSpacing(1)
         uptime_label = _label("UPTIME", "muted")
         uptime_label.setAlignment(Qt.AlignRight)
@@ -935,7 +982,10 @@ class HeaderBar(QFrame):
         self.uptime = _label("--:--:--", "metricSmall")
         self.uptime.setAlignment(Qt.AlignRight)
         uptime.addWidget(self.uptime)
-        layout.addLayout(uptime)
+        layout.addWidget(self.uptime_widget)
+        if getattr(config.router, "device_type", "routeros") != "swos":
+            self.pill.hide()
+            self.uptime_widget.hide()
 
     def _toggle_fullscreen(self) -> None:
         window = self.window()
@@ -962,8 +1012,6 @@ class LogDetailWindow(QDialog):
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
-        self.title_bar = TitleBar("Router Logs", "Detail view")
-        root.addWidget(self.title_bar)
 
         tools = QHBoxLayout()
         tools.setContentsMargins(12, 8, 12, 6)
@@ -972,6 +1020,8 @@ class LogDetailWindow(QDialog):
         self.search_edit.setPlaceholderText("Filter message…")
         self.search_edit.textChanged.connect(self._apply_filter)
         tools.addWidget(self.search_edit, 1)
+        self.log_count_label = _label("0 entries", "muted")
+        tools.addWidget(self.log_count_label)
         copy_btn = QPushButton("Copy selected")
         copy_btn.clicked.connect(self.copy_selected)
         tools.addWidget(copy_btn)
@@ -1006,7 +1056,7 @@ class LogDetailWindow(QDialog):
             for col, value in enumerate(values):
                 self.table.setItem(row, col, QTableWidgetItem(value))
         suffix = f" / {len(self._logs)}" if len(self._visible) != len(self._logs) else ""
-        self.title_bar.set_context(f"{len(self._visible)}{suffix} entries")
+        self.log_count_label.setText(f"{len(self._visible)}{suffix} entries")
 
     def copy_selected(self) -> None:
         rows = sorted({index.row() for index in self.table.selectedIndexes()})
@@ -1018,7 +1068,531 @@ class LogDetailWindow(QDialog):
             QApplication.clipboard().setText("\n".join(lines))
 
 
+class ApiRequestWorker(QThread):
+    result = Signal(object)
+    error = Signal(str)
+
+    def __init__(self, fn):
+        super().__init__()
+        self._fn = fn
+
+    def run(self) -> None:
+        try:
+            self.result.emit(self._fn())
+        except Exception as exc:  # noqa: BLE001
+            self.error.emit(str(exc))
+
+
+class ActiveUserPollWorker(QThread):
+    result = Signal(object)
+    error = Signal(str)
+    interval_seconds = 1.0
+
+    def __init__(self, host: str, api_config: ApiConfig, service: str):
+        super().__init__()
+        self.host = host
+        self.api_config = api_config
+        self.service = service
+        self._stop_event = threading.Event()
+        self._refresh_event = threading.Event()
+
+    def request_refresh(self) -> None:
+        self._refresh_event.set()
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        self._refresh_event.set()
+
+    @property
+    def is_stopping(self) -> bool:
+        return self._stop_event.is_set()
+
+    def run(self) -> None:
+        api = RouterOsApi(self.host, self.api_config)
+        last_session_ids = None
+        try:
+            while not self._stop_event.is_set():
+                started = time.monotonic()
+                try:
+                    if self.service == "pppoe":
+                        users = api.list_active_users(
+                            self.service, include_interface_stats=False,
+                        )
+                        session_ids = frozenset(user.session_id for user in users)
+                        if session_ids != last_session_ids:
+                            self.result.emit(users)
+                            last_session_ids = session_ids
+                        users = api.add_pppoe_interface_counters(users)
+                    else:
+                        users = api.list_active_users(self.service)
+                    self.result.emit(users)
+                except Exception as exc:  # noqa: BLE001
+                    self.error.emit(str(exc))
+                    api.close()
+                wait = max(0.0, self.interval_seconds - (time.monotonic() - started))
+                self._refresh_event.wait(wait)
+                self._refresh_event.clear()
+        finally:
+            api.close()
+
+
+class _NumericTableItem(QTableWidgetItem):
+    def __lt__(self, other) -> bool:
+        left = self.data(Qt.UserRole + 1)
+        right = other.data(Qt.UserRole + 1)
+        if left is not None and right is not None:
+            return float(left) < float(right)
+        if left is None and right is not None:
+            return False
+        if right is None and left is not None:
+            return True
+        return super().__lt__(other)
+
+
+def _format_byte_count(value: int | None) -> str:
+    if value is None:
+        return "--"
+    amount = float(value)
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if amount < 1024 or unit == "TiB":
+            return f"{amount:.0f} {unit}" if unit == "B" else f"{amount:.1f} {unit}"
+        amount /= 1024
+    return f"{amount:.1f} TiB"
+
+
+def _run_router_api_action(host: str, config: ApiConfig, action):
+    api = RouterOsApi(host, config)
+    try:
+        return action(api)
+    finally:
+        api.close()
+
+
+class UserDetailPanel(QWidget):
+    """Active PPPoE or HotSpot sessions and their traffic counters."""
+
+    back_requested = Signal()
+
+    def __init__(self, host: str, api_config: ApiConfig, service: str, parent=None):
+        super().__init__(parent)
+        self.host = host
+        self.api_config = api_config
+        self.service = service
+        self._worker = None
+        self._poll_worker = None
+        self._request_kind = ""
+        self._pending_refresh = False
+        self._pending_reconnect = ""
+        self._restart_polling_when_stopped = False
+        self._counter_samples = {}
+        self._users_by_id = {}
+        self._user_rates = {}
+        self._current_page = 0
+        self._page_size = 10
+        service_label = "PPPoE" if service == "pppoe" else "HotSpot"
+        self.setWindowTitle(f"{service_label} Users")
+        self.setStyleSheet(scaled_qss())
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+
+        tools = QHBoxLayout()
+        tools.setContentsMargins(12, 8, 12, 6)
+        tools.setSpacing(8)
+        self.back_btn = QPushButton("Back")
+        self.back_btn.setIcon(qta.icon("fa5s.arrow-left", color="#38bdf8"))
+        self.back_btn.clicked.connect(self.back_requested.emit)
+        tools.addWidget(self.back_btn)
+        self.service_title_label = _label(f"{service_label} Users", "title")
+        tools.addWidget(self.service_title_label)
+        self.status_label = _label("Connecting to RouterOS API…", "muted")
+        tools.addWidget(self.status_label, 1)
+        self.refresh_btn = QPushButton("Refresh")
+        self.refresh_btn.setIcon(qta.icon("fa5s.sync-alt", color="#38bdf8"))
+        self.refresh_btn.clicked.connect(self.refresh)
+        tools.addWidget(self.refresh_btn)
+        self.reconnect_btn = QPushButton("Reconnect")
+        self.reconnect_btn.setIcon(qta.icon("fa5s.plug", color="#f59e0b"))
+        self.reconnect_btn.setToolTip("Disconnect the selected session so the client can reconnect")
+        self.reconnect_btn.setEnabled(False)
+        self.reconnect_btn.clicked.connect(self._reconnect_selected)
+        tools.addWidget(self.reconnect_btn)
+        root.addLayout(tools)
+
+        self.table = QTableWidget(0, 6)
+        self.table.setHorizontalHeaderLabels([
+            "User", "Address", "Stats Tx", "Stats Rx", "Rx Rate", "Tx Rate",
+        ])
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        for column in range(2, 6):
+            self.table.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeToContents)
+        header = self.table.horizontalHeader()
+        header.setSortIndicatorShown(True)
+        header.setSortIndicator(0, Qt.AscendingOrder)
+        header.sectionClicked.connect(self._on_sort_section_clicked)
+        self.table.setSortingEnabled(False)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.verticalHeader().setVisible(False)
+        self.table.itemSelectionChanged.connect(self._update_reconnect_button)
+        root.addWidget(self.table, 1)
+
+        pagination = QHBoxLayout()
+        pagination.setContentsMargins(12, 6, 12, 10)
+        pagination.setSpacing(8)
+        self.previous_page_btn = QPushButton("Previous")
+        self.previous_page_btn.clicked.connect(lambda: self._change_page(-1))
+        pagination.addWidget(self.previous_page_btn)
+        self.page_label = _label("0 users · Page 1 of 1", "muted")
+        pagination.addWidget(self.page_label, 1)
+        pagination.addWidget(_label("Users per page:", "muted"))
+        self.page_size_combo = QComboBox()
+        self.page_size_combo.addItems(["10", "15", "20"])
+        self.page_size_combo.setCurrentText(str(self._page_size))
+        self.page_size_combo.currentTextChanged.connect(self._on_page_size_changed)
+        pagination.addWidget(self.page_size_combo)
+        self.next_page_btn = QPushButton("Next")
+        self.next_page_btn.clicked.connect(lambda: self._change_page(1))
+        pagination.addWidget(self.next_page_btn)
+        root.addLayout(pagination)
+
+    def refresh(self) -> None:
+        if self._poll_worker is not None and self._poll_worker.isRunning():
+            self.status_label.setText("Refreshing active users…")
+            self._poll_worker.request_refresh()
+        elif self.isVisible():
+            self._start_polling()
+
+    def set_users(self, users: list[ActiveUser], now: float | None = None) -> None:
+        now = time.monotonic() if now is None else now
+        selected = self._selected_session()
+        selected_id = selected[0] if selected else ""
+        samples = {}
+        user_rates = {}
+        for user in users:
+            previous = self._counter_samples.get(user.session_id)
+            tx_rate = rx_rate = None
+            if previous is not None:
+                elapsed = now - previous[2]
+                tx_rate = compute_bps(previous[0], user.tx_bytes, elapsed)
+                rx_rate = compute_bps(previous[1], user.rx_bytes, elapsed)
+            if user.session_id:
+                samples[user.session_id] = (user.tx_bytes, user.rx_bytes, now)
+            user_rates[user.session_id] = (tx_rate, rx_rate)
+
+        self._users_by_id = {user.session_id: user for user in users}
+        self._user_rates = user_rates
+        self._counter_samples = samples
+        self._render_page(selected_id)
+        status = f"{len(users)} active sessions · live rates (1 s)"
+        if any(user.tx_bytes is None or user.rx_bytes is None for user in users):
+            status += " · some traffic counters unavailable"
+        self.status_label.setText(status)
+        self._update_reconnect_button()
+
+    def _ordered_users(self) -> list[ActiveUser]:
+        header = self.table.horizontalHeader()
+        column = header.sortIndicatorSection()
+        descending = header.sortIndicatorOrder() == Qt.DescendingOrder
+        rows = list(self._users_by_id.values())
+
+        def sort_value(user: ActiveUser):
+            tx_rate, rx_rate = self._user_rates.get(user.session_id, (None, None))
+            return (
+                tuple(
+                    (1, int(part)) if part.isdigit() else (0, part.casefold())
+                    for part in re.split(r"(\d+)", user.name)
+                ) if column == 0 else
+                user.address.casefold() if column == 1 else
+                user.tx_bytes if column == 2 else
+                user.rx_bytes if column == 3 else
+                rx_rate if column == 4 else
+                tx_rate
+            )
+
+        present = [user for user in rows if sort_value(user) is not None]
+        missing = [user for user in rows if sort_value(user) is None]
+        present.sort(key=sort_value, reverse=descending)
+        missing.sort(key=lambda user: (
+            tuple(
+                (1, int(part)) if part.isdigit() else (0, part.casefold())
+                for part in re.split(r"(\d+)", user.name)
+            ),
+            user.session_id,
+        ))
+        return present + missing
+
+    def _render_page(self, selected_id: str = "") -> None:
+        ordered_users = self._ordered_users()
+        page_count = max(1, (len(ordered_users) + self._page_size - 1) // self._page_size)
+        self._current_page = min(self._current_page, page_count - 1)
+        if selected_id:
+            selected_index = next(
+                (index for index, user in enumerate(ordered_users)
+                 if user.session_id == selected_id),
+                None,
+            )
+            if selected_index is not None:
+                self._current_page = selected_index // self._page_size
+
+        start = self._current_page * self._page_size
+        page_users = ordered_users[start:start + self._page_size]
+        existing_rows = {}
+        existing_order = []
+        for row in range(self.table.rowCount()):
+            item = self.table.item(row, 0)
+            session_id = str(item.data(Qt.UserRole) or "") if item is not None else ""
+            if session_id:
+                existing_rows[session_id] = row
+                existing_order.append(session_id)
+        rebuild = existing_order != [user.session_id for user in page_users]
+        self.table.setUpdatesEnabled(False)
+        try:
+            if rebuild:
+                self.table.setRowCount(len(page_users))
+            for index, user in enumerate(page_users):
+                tx_rate, rx_rate = self._user_rates.get(user.session_id, (None, None))
+                row = index if rebuild else existing_rows[user.session_id]
+                if rebuild:
+                    items = (
+                        QTableWidgetItem(user.name or "--"),
+                        QTableWidgetItem(user.address or "--"),
+                        _NumericTableItem(_format_byte_count(user.tx_bytes)),
+                        _NumericTableItem(_format_byte_count(user.rx_bytes)),
+                        _NumericTableItem(format_bps(rx_rate)),
+                        _NumericTableItem(format_bps(tx_rate)),
+                    )
+                    items[0].setData(Qt.UserRole, user.session_id)
+                    items[2].setToolTip("Total bytes sent by the router (bytes-out)")
+                    items[3].setToolTip("Total bytes received by the router (bytes-in)")
+                    items[4].setToolTip("Live Rx rate, measured since the previous sample")
+                    items[5].setToolTip("Live Tx rate, measured since the previous sample")
+                else:
+                    items = tuple(self.table.item(row, column) for column in range(6))
+                    values = (
+                        user.name or "--",
+                        user.address or "--",
+                        _format_byte_count(user.tx_bytes),
+                        _format_byte_count(user.rx_bytes),
+                        format_bps(rx_rate),
+                        format_bps(tx_rate),
+                    )
+                    numeric_values = (
+                        None, None, user.tx_bytes, user.rx_bytes, rx_rate, tx_rate,
+                    )
+                    for column, item in enumerate(items):
+                        if item.text() != values[column]:
+                            item.setText(values[column])
+                        if column >= 2:
+                            item.setData(Qt.UserRole + 1, numeric_values[column])
+                for column, item in enumerate(items):
+                    if column >= 2:
+                        numeric = (
+                            user.tx_bytes if column == 2 else
+                            user.rx_bytes if column == 3 else
+                            rx_rate if column == 4 else
+                            tx_rate
+                        )
+                        item.setData(Qt.UserRole + 1, numeric)
+                    if rebuild:
+                        self.table.setItem(row, column, item)
+        finally:
+            self.table.setUpdatesEnabled(True)
+        if selected_id:
+            for row in range(self.table.rowCount()):
+                item = self.table.item(row, 0)
+                if item is not None and item.data(Qt.UserRole) == selected_id:
+                    self.table.selectRow(row)
+                    break
+
+        first = start + 1 if ordered_users else 0
+        last = min(start + len(page_users), len(ordered_users))
+        self.page_label.setText(
+            f"Showing {first}–{last} of {len(ordered_users)} · "
+            f"Page {self._current_page + 1} of {page_count}"
+        )
+        self.previous_page_btn.setEnabled(self._current_page > 0)
+        self.next_page_btn.setEnabled(self._current_page < page_count - 1)
+
+    def _change_page(self, offset: int) -> None:
+        page_count = max(
+            1, (len(self._users_by_id) + self._page_size - 1) // self._page_size,
+        )
+        self._current_page = max(0, min(self._current_page + offset, page_count - 1))
+        self.table.clearSelection()
+        self._render_page()
+
+    def _on_page_size_changed(self, value: str) -> None:
+        self._page_size = int(value)
+        self._current_page = 0
+        self.table.clearSelection()
+        self._render_page()
+
+    def _on_sort_section_clicked(self, column: int) -> None:
+        header = self.table.horizontalHeader()
+        if column == header.sortIndicatorSection():
+            order = (
+                Qt.AscendingOrder
+                if header.sortIndicatorOrder() == Qt.DescendingOrder
+                else Qt.DescendingOrder
+            )
+        else:
+            order = Qt.DescendingOrder
+        header.setSortIndicator(column, order)
+        selected = self._selected_session()
+        self._render_page(selected[0] if selected else "")
+
+    def _start_polling(self) -> None:
+        if self._poll_worker is not None:
+            if self._poll_worker.isRunning():
+                if self._poll_worker.is_stopping:
+                    self._restart_polling_when_stopped = True
+                return
+            self._poll_worker = None
+        self._restart_polling_when_stopped = False
+        worker = ActiveUserPollWorker(self.host, self.api_config, self.service)
+        worker.result.connect(self._on_users_polled)
+        worker.error.connect(self._on_poll_error)
+        worker.finished.connect(self._on_poll_worker_finished)
+        self._poll_worker = worker
+        self.status_label.setText("Connecting to RouterOS API…")
+        worker.start()
+
+    def _on_users_polled(self, users: list[ActiveUser]) -> None:
+        worker = self._poll_worker
+        if worker is None or self.sender() is not worker or worker.is_stopping or not self.isVisible():
+            return
+        self.set_users(users)
+
+    def _stop_polling(self, wait: bool = False) -> None:
+        worker = self._poll_worker
+        if worker is None:
+            return
+        worker.stop()
+        self._counter_samples.clear()
+        if wait and worker.isRunning():
+            worker.wait()
+        if not worker.isRunning() and self._poll_worker is worker:
+            self._poll_worker = None
+            self._restart_polling_when_stopped = False
+
+    def _on_poll_worker_finished(self) -> None:
+        worker = self.sender()
+        if worker is not self._poll_worker:
+            return
+        self._poll_worker = None
+        self._counter_samples.clear()
+        if self._pending_reconnect:
+            self._begin_reconnect()
+        elif self.isVisible() and self._restart_polling_when_stopped:
+            self._start_polling()
+        else:
+            self._restart_polling_when_stopped = False
+
+    def _on_poll_error(self, message: str) -> None:
+        worker = self._poll_worker
+        if worker is None or self.sender() is not worker or worker.is_stopping or not self.isVisible():
+            return
+        self._counter_samples.clear()
+        self.status_label.setText(f"RouterOS API error: {message}")
+
+    def _start_request(self, kind: str, fn) -> None:
+        self._request_kind = kind
+        self.status_label.setText("Loading active users…" if kind == "list" else "Sending reconnect request…")
+        self.refresh_btn.setEnabled(False)
+        self.reconnect_btn.setEnabled(False)
+        worker = ApiRequestWorker(fn)
+        worker.result.connect(self._on_request_result)
+        worker.error.connect(self._on_request_error)
+        worker.finished.connect(self._on_request_finished)
+        self._worker = worker
+        worker.start()
+
+    def _on_request_result(self, result) -> None:
+        self.status_label.setText("Reconnect request sent")
+        self._pending_refresh = True
+
+    def _on_request_error(self, message: str) -> None:
+        self.status_label.setText(f"RouterOS API error: {message}")
+        if self._request_kind == "reconnect":
+            self._pending_refresh = True
+
+    def _on_request_finished(self) -> None:
+        self.refresh_btn.setEnabled(True)
+        self._update_reconnect_button()
+        if self._pending_refresh:
+            self._pending_refresh = False
+            if self.isVisible():
+                self._start_polling()
+
+    def _selected_session(self) -> tuple[str, str] | None:
+        row = self.table.currentRow()
+        if row < 0:
+            return None
+        item = self.table.item(row, 0)
+        if item is None:
+            return None
+        session_id = str(item.data(Qt.UserRole) or "")
+        return (session_id, item.text()) if session_id else None
+
+    def _update_reconnect_button(self) -> None:
+        busy = self._worker is not None and self._worker.isRunning()
+        self.reconnect_btn.setEnabled(not busy and self._selected_session() is not None)
+
+    def _reconnect_selected(self) -> None:
+        selected = self._selected_session()
+        if selected is None or (self._worker is not None and self._worker.isRunning()):
+            return
+        session_id, name = selected
+        service_label = "PPPoE" if self.service == "pppoe" else "HotSpot"
+        answer = QMessageBox.question(
+            self,
+            "Reconnect user",
+            f"Disconnect {service_label} user “{name}” now? The client must reconnect to restore access.",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if answer != QMessageBox.Yes:
+            return
+        self._pending_reconnect = session_id
+        self._stop_polling()
+        if self._poll_worker is None:
+            self._begin_reconnect()
+
+    def _begin_reconnect(self) -> None:
+        session_id = self._pending_reconnect
+        if not session_id:
+            return
+        self._pending_reconnect = ""
+        self._start_request(
+            "reconnect",
+            lambda: _run_router_api_action(
+                self.host,
+                self.api_config,
+                lambda api: api.reconnect_user(self.service, session_id),
+            ),
+        )
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._start_polling()
+
+    def hideEvent(self, event) -> None:
+        self._stop_polling()
+        super().hideEvent(event)
+
+    def stop_polling(self, wait: bool = False) -> None:
+        self._stop_polling(wait=wait)
+        if wait and self._worker is not None and self._worker.isRunning():
+            self._worker.wait()
+
+
 class MonitorWindow(QMainWindow):
+    LEFT_PANEL_WIDTH = 318
+
     setup_requested = Signal()  # acts as Disconnect
     settings_requested = Signal()
     config_applied = Signal(object)
@@ -1038,6 +1612,7 @@ class MonitorWindow(QMainWindow):
         self.alarm_settings: AlarmSettings = AlarmStore().load()
         self._dns_warn_active = False
         self.collapsibles = {}
+        self._user_detail_panels = {}
         self.left_scroll = None
         self.logs_collapsible = None
         self._width_anims = {}
@@ -1067,15 +1642,15 @@ class MonitorWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        _dev = config.router.ros_version if getattr(config.router, "device_type", "routeros") == "swos" else f"ROS {config.router.ros_version}"
-        self.title_bar = TitleBar("MikroTik Real-Time Monitor", f"{config.router.name}  ·  {config.router.host}  ·  {_dev}")
-        layout.addWidget(self.title_bar)
+        self.page_stack = QStackedWidget()
+        layout.addWidget(self.page_stack, 1)
 
         body = QWidget()
         body_layout = QVBoxLayout(body)
         body_layout.setContentsMargins(8, 8, 8, 6)
         body_layout.setSpacing(6)
-        layout.addWidget(body, 1)
+        self.dashboard_page = body
+        self.page_stack.addWidget(body)
 
         self.header = HeaderBar(config)
         self.header.setup_clicked.connect(self._on_disconnect_clicked)
@@ -1089,7 +1664,8 @@ class MonitorWindow(QMainWindow):
         body_layout.addLayout(body, 1)
 
         left = QVBoxLayout()
-        left.setSpacing(6)
+        left.setContentsMargins(0, 9, 0, 9)
+        left.setSpacing(4)
         _is_swos = getattr(self.config.router, "device_type", "routeros") == "swos"
         if _is_swos:
             self._add_collapsible(
@@ -1123,20 +1699,25 @@ class MonitorWindow(QMainWindow):
         left_scroll.setWidget(left_widget)
         left_scroll.setFrameShape(QFrame.NoFrame)
         left_scroll.viewport().setStyleSheet("background: transparent;")
-        left_scroll.setFixedWidth(340)
+        left_scroll.setFixedWidth(self.LEFT_PANEL_WIDTH)
         self.left_scroll = left_scroll
         body.addWidget(left_scroll)
 
         right = QHBoxLayout()
+        right.setContentsMargins(0, 9, 9, 9)
         right.setSpacing(8)
         self.charts = {}
-        if _is_swos and len(config.interfaces) > 3:
+        self.chart_grid = None
+        if len(config.interfaces) > 3:
             grid = QGridLayout()
             grid.setSpacing(8)
+            grid.setColumnStretch(0, 1)
+            grid.setColumnStretch(1, 1)
             for index, iface in enumerate(config.interfaces):
                 chart = TrafficChart(iface, config.polling.history_seconds)
                 self.charts[iface.name] = chart
                 grid.addWidget(chart, index // 2, index % 2)
+            self.chart_grid = grid
             right.addLayout(grid, 1)
         else:
             charts_col = QVBoxLayout()
@@ -1170,6 +1751,24 @@ class MonitorWindow(QMainWindow):
         self._timer.setInterval(max(250, int(config.polling.interval * 1000)))
         self._timer.timeout.connect(self._refresh)
 
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if getattr(self, "chart_grid", None) is not None and self.logs_collapsible is not None:
+            if not self.logs_collapsible.is_collapsed():
+                self.logs_collapsible.setFixedWidth(self._preferred_logs_width(event.size().width()))
+
+    def _preferred_logs_width(
+        self, window_width: int | None = None, left_width: int | None = None
+    ) -> int:
+        if window_width is None:
+            window_width = self.width()
+        if left_width is None:
+            left_width = (
+                self.left_scroll.width()
+                if self.left_scroll is not None else self.LEFT_PANEL_WIDTH
+            )
+        return max(240, min(380, window_width - left_width - 44 - 660 - 8))
+
     def _add_collapsible(self, layout, key, title, description, icon_name, body):
         card = CollapsibleCard(key, title, description, icon_name, body)
         card.toggled.connect(self._on_widget_collapsed)
@@ -1196,12 +1795,21 @@ class MonitorWindow(QMainWindow):
 
     def _on_widget_collapsed(self, collapsed: bool, animate: bool = True) -> None:
         left_keys = [k for k in ("system", "latency", "users", "ports") if k in self.collapsibles]
+        left_target_width = None
         if left_keys and self.left_scroll is not None:
             all_collapsed = all(self.collapsibles[k].is_collapsed() for k in left_keys)
-            self._animate_width(self.left_scroll, 48 if all_collapsed else 340, animate)
+            left_target_width = 48 if all_collapsed else self.LEFT_PANEL_WIDTH
+            self._animate_width(self.left_scroll, left_target_width, animate)
         if self.logs_collapsible is not None:
-            target = 48 if self.logs_collapsible.is_collapsed() else 380
-            self._animate_width(self.logs_collapsible, target, animate)
+            if self.sender() is self.logs_collapsible:
+                target = 48 if collapsed else (
+                    self._preferred_logs_width(left_width=left_target_width)
+                    if self.chart_grid is not None else 380
+                )
+                self._animate_width(self.logs_collapsible, target, animate)
+            elif not self.logs_collapsible.is_collapsed():
+                target = self._preferred_logs_width(left_width=left_target_width)
+                self._animate_width(self.logs_collapsible, target, animate)
 
     def _apply_ui_scale(self, percent: int) -> None:
         global UI_SCALE
@@ -1225,7 +1833,7 @@ class MonitorWindow(QMainWindow):
     def _check_dns_warning(self, snapshot) -> None:
         exceeded = _dns_loss_exceeded(snapshot.pings)
         if not self.alarm_settings.ping_warning_enabled:
-            self._dns_warn_active = exceeded
+            self._dns_warn_active = False
             return
         if exceeded and not self._dns_warn_active:
             self._dns_warn_active = True
@@ -1236,13 +1844,16 @@ class MonitorWindow(QMainWindow):
     def _build_system_card(self) -> QFrame:
         card = _card()
         layout = _vbox(card)
+        layout.setContentsMargins(12, 6, 12, 6)
+        layout.setSpacing(3)
         head = QHBoxLayout()
         sys_icon = QLabel()
         sys_icon.setPixmap(qta.icon("fa5s.microchip", color="#adb5bd").pixmap(12, 12))
         head.addWidget(sys_icon)
         head.addWidget(_label("SYSTEM", "section"))
         head.addStretch(1)
-        head.addWidget(_label("live", "muted"))
+        self.system_status = SystemStatusLabel()
+        head.addWidget(self.system_status)
         layout.addLayout(head)
         self.cpu_bar = MetricBar("CPU LOAD", ACCENT)
         self.mem_bar = MetricBar("MEM USED", PURPLE)
@@ -1260,6 +1871,8 @@ class MonitorWindow(QMainWindow):
     def _build_ping_card(self) -> QFrame:
         card = _card()
         layout = _vbox(card)
+        layout.setContentsMargins(12, 6, 12, 6)
+        layout.setSpacing(3)
         head = QHBoxLayout()
         ping_icon = QLabel()
         ping_icon.setPixmap(qta.icon("fa5s.wifi", color="#adb5bd").pixmap(12, 12))
@@ -1303,7 +1916,8 @@ class MonitorWindow(QMainWindow):
         card = _card()
         card.setObjectName("accentCard")
         layout = _vbox(card)
-        layout.setSpacing(3)
+        layout.setContentsMargins(12, 6, 12, 6)
+        layout.setSpacing(2)
         head = QHBoxLayout()
         usr_icon = QLabel()
         usr_icon.setPixmap(qta.icon("fa5s.users", color="#adb5bd").pixmap(12, 12))
@@ -1323,14 +1937,37 @@ class MonitorWindow(QMainWindow):
 
         split = QHBoxLayout()
         split.setSpacing(10)
-        for caption, attr, color in (("PPPOE", "pppoe_value", TX), ("HOTSPOT", "hotspot_value", PURPLE)):
+        for caption, attr, button_attr, service, color in (
+            ("PPPOE", "pppoe_value", "pppoe_view_btn", "pppoe", TX),
+            ("HOTSPOT", "hotspot_value", "hotspot_view_btn", "hotspot", PURPLE),
+        ):
             column = QVBoxLayout()
             column.setSpacing(0)
             column.addWidget(_label(caption, "section"))
             value = _label("--", "metricSmall")
             value.setStyleSheet(f"color: {color}; font-size: 14px; font-weight: 700;")
             setattr(self, attr, value)
-            column.addWidget(value)
+            value_row = QHBoxLayout()
+            value_row.setSpacing(4)
+            value_row.addWidget(value)
+            view_btn = QPushButton()
+            view_btn.setIcon(qta.icon("fa5s.eye", color="#38bdf8"))
+            view_btn.setIconSize(QSize(13, 13))
+            view_btn.setFixedSize(24, 22)
+            service_label = "PPPoE" if service == "pppoe" else "HotSpot"
+            view_btn.setToolTip(
+                f"View {service_label} users" if self.config.router.api.enabled
+                else "Enable RouterOS API to view users"
+            )
+            view_btn.setEnabled(self.config.router.api.enabled)
+            view_btn.clicked.connect(
+                self._open_pppoe_user_details if service == "pppoe"
+                else self._open_hotspot_user_details
+            )
+            setattr(self, button_attr, view_btn)
+            value_row.addWidget(view_btn)
+            value_row.addStretch(1)
+            column.addLayout(value_row)
             split.addLayout(column)
         split.addStretch(1)
         layout.addLayout(split)
@@ -1358,6 +1995,32 @@ class MonitorWindow(QMainWindow):
         self.dhcp_warning = _label("", "muted")
         layout.addWidget(self.dhcp_warning)
         return card
+
+    def _open_user_details(self, service: str) -> None:
+        if not self.config.router.api.enabled:
+            QMessageBox.warning(
+                self, "RouterOS API required",
+                "Enable RouterOS API in the profile to view active users.",
+            )
+            return
+        panel = self._user_detail_panels.get(service)
+        if panel is None:
+            panel = UserDetailPanel(
+                self.config.router.host, self.config.router.api, service, self,
+            )
+            panel.back_requested.connect(self._show_dashboard)
+            self._user_detail_panels[service] = panel
+            self.page_stack.addWidget(panel)
+        self.page_stack.setCurrentWidget(panel)
+
+    def _show_dashboard(self) -> None:
+        self.page_stack.setCurrentWidget(self.dashboard_page)
+
+    def _open_pppoe_user_details(self) -> None:
+        self._open_user_details("pppoe")
+
+    def _open_hotspot_user_details(self) -> None:
+        self._open_user_details("hotspot")
 
     def _build_logs_card(self) -> QFrame:
         card = _card()
@@ -1494,11 +2157,13 @@ class MonitorWindow(QMainWindow):
         self._paused = not self._paused
         if self._paused:
             self._timer.stop()
-            self.header.pause_btn.setText("Resume")
+            self.header.pause_btn.setToolTip("Resume updates")
+            self.header.pause_btn.setAccessibleName("Resume updates")
             self.header.pause_btn.setIcon(qta.icon("fa5s.play", color="#dee2e6"))
         else:
             self._timer.start()
-            self.header.pause_btn.setText("Pause")
+            self.header.pause_btn.setToolTip("Pause updates")
+            self.header.pause_btn.setAccessibleName("Pause updates")
             self.header.pause_btn.setIcon(qta.icon("fa5s.pause", color="#dee2e6"))
 
     def _on_disconnect_clicked(self) -> None:
@@ -1506,6 +2171,8 @@ class MonitorWindow(QMainWindow):
         self.setup_requested.emit()
 
     def closeEvent(self, event):
+        for panel in self._user_detail_panels.values():
+            panel.stop_polling(wait=True)
         self.stop()
         super().closeEvent(event)
         if not self._disconnecting:
@@ -1518,6 +2185,8 @@ class MonitorWindow(QMainWindow):
         snapshot = self.state.snapshot()
         self.header.pill.set_state(snapshot.status)
         self.header.uptime.setText(format_uptime(snapshot.uptime_s))
+        if hasattr(self, "system_status"):
+            self.system_status.set_state(snapshot.status, snapshot.uptime_s)
         if hasattr(self, "cpu_bar"):
             self.cpu_bar.set_value(snapshot.cpu_pct)
             self.mem_bar.set_value(snapshot.mem_pct)

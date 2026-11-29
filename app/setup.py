@@ -7,13 +7,14 @@ import uuid
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
+    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -23,6 +24,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QStyle,
     QTableWidget,
@@ -36,11 +38,11 @@ from app.alarms import (
     DEFAULT_ALARM_SOUND, DEFAULT_WARNING_SOUND, AlarmRule, AlarmSettings,
     AlarmStore,
 )
-from app.paths import resource_path, user_dir
+from app.paths import resource_path, user_dir, user_path
 from app.profiles import InterfaceChoice, ProfileStore, RouterProfile
 from app.routeros_api import RouterOsApi
 from app.config import ApiConfig
-from app.ui import TitleBar, scaled_qss
+from app.ui import scaled_qss
 import qtawesome as qta
 
 
@@ -94,9 +96,6 @@ class SetupWindow(QMainWindow):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        self.title_bar = TitleBar("MikroTik Device Manager", "Pengaturan profil & SNMP")
-        root.addWidget(self.title_bar)
-
         body = QWidget()
         body_layout = QVBoxLayout(body)
         body_layout.setContentsMargins(16, 16, 16, 16)
@@ -132,16 +131,18 @@ class SetupWindow(QMainWindow):
 
         hint = QWidget()
         hint.setObjectName("setupHint")
-        hint_layout = QVBoxLayout(hint)
-        hint_layout.setContentsMargins(14, 10, 14, 10)
-        hint_layout.setSpacing(2)
-        hint_title = QLabel("Mulai dalam tiga langkah")
+        hint_layout = QHBoxLayout(hint)
+        hint_layout.setContentsMargins(14, 8, 14, 8)
+        hint_layout.setSpacing(14)
+        hint_title = QLabel("MULAI CEPAT")
         hint_title.setObjectName("setupHintTitle")
-        hint_text = QLabel("1. Isi koneksi router  →  2. Pindai dan pilih interface  →  3. Simpan profil lalu hubungkan")
+        hint_text = QLabel(
+            "1. Isi koneksi router  →  2. Pindai dan pilih interface  →  "
+            "3. Simpan profil lalu hubungkan"
+        )
         hint_text.setObjectName("setupHintText")
-        hint_text.setWordWrap(True)
         hint_layout.addWidget(hint_title)
-        hint_layout.addWidget(hint_text)
+        hint_layout.addWidget(hint_text, 1)
         body_layout.addWidget(hint)
 
         self.tabs = QTabWidget()
@@ -150,6 +151,7 @@ class SetupWindow(QMainWindow):
         # --- Koneksi -------------------------------------------------------
         tab_conn = QWidget()
         conn_layout = QVBoxLayout(tab_conn)
+        conn_layout.setContentsMargins(12, 14, 12, 12)
         self.tabs.addTab(tab_conn, "Koneksi")
 
         split = QHBoxLayout()
@@ -163,7 +165,10 @@ class SetupWindow(QMainWindow):
         grp_conn = QGroupBox("1. Koneksi router")
         self.form = QFormLayout(grp_conn)
         self.form.setLabelAlignment(Qt.AlignRight)
-        self.form.setSpacing(7)
+        self.form.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow)
+        self.form.setContentsMargins(14, 16, 14, 12)
+        self.form.setHorizontalSpacing(12)
+        self.form.setVerticalSpacing(8)
 
         self.ros_combo = QComboBox()
         self.ros_combo.addItems(["RouterOS V7", "RouterOS V6", "SwOS"])
@@ -215,6 +220,7 @@ class SetupWindow(QMainWindow):
 
         grp_routers = QGroupBox("Profil tersimpan")
         rl = QVBoxLayout(grp_routers)
+        rl.setContentsMargins(12, 14, 12, 12)
         self.routers_table = QTableWidget(0, 5)
         self.routers_table.setHorizontalHeaderLabels(["Identity", "IP Address", "Mode", "SNMP", "Monitored Interfaces"])
         self.routers_table.setSelectionBehavior(QTableWidget.SelectRows)
@@ -236,6 +242,7 @@ class SetupWindow(QMainWindow):
 
         grp_info = QGroupBox("Ringkasan profil")
         info_layout = QVBoxLayout(grp_info)
+        info_layout.setContentsMargins(12, 14, 12, 12)
         self.quick_info = QLabel("Belum ada profil dipilih. Buat profil baru untuk mulai memantau router.")
         self.quick_info.setWordWrap(True)
         self.quick_info.setStyleSheet("font-size: 11px;")
@@ -246,6 +253,7 @@ class SetupWindow(QMainWindow):
         # --- Interface -----------------------------------------------------
         tab_iface = QWidget()
         iface_layout = QVBoxLayout(tab_iface)
+        iface_layout.setContentsMargins(12, 14, 12, 12)
         self.tabs.addTab(tab_iface, "Interface")
         grp_if = QGroupBox("2. Pilih interface untuk dashboard")
         il = QVBoxLayout(grp_if)
@@ -299,6 +307,9 @@ class SetupWindow(QMainWindow):
         self.iface_max_spin = QDoubleSpinBox()
         self.iface_max_spin.setRange(0.0, 1_000_000.0)
         self.iface_max_spin.setDecimals(1)
+        self.iface_max_spin.setToolTip(
+            "Diisi otomatis dari Speed / Type hasil pemindaian; dapat diubah manual."
+        )
         capacity_row.addWidget(self.iface_max_spin, 1)
         right_col.addLayout(capacity_row)
         self.btn_remove = QPushButton("Hapus dari dashboard")
@@ -310,12 +321,14 @@ class SetupWindow(QMainWindow):
         # --- Alarm ---------------------------------------------------------
         tab_alarm = QWidget()
         alarm_layout = QVBoxLayout(tab_alarm)
+        alarm_layout.setContentsMargins(12, 14, 12, 12)
         self.tabs.addTab(tab_alarm, "Alarm")
         self._build_alarm_tab_widgets(alarm_layout)
 
         # --- Lanjutan ------------------------------------------------------
         tab_advanced = QWidget()
         advanced_layout = QVBoxLayout(tab_advanced)
+        advanced_layout.setContentsMargins(12, 14, 12, 12)
         self.tabs.addTab(tab_advanced, "Lanjutan")
         self.advanced_layout = advanced_layout
         self._build_advanced_tab(advanced_layout)
@@ -374,6 +387,9 @@ class SetupWindow(QMainWindow):
                 self.tabs.setTabEnabled(index, False)
             self.tabs.setTabEnabled(2, True)
             self.tabs.setTabEnabled(3, True)
+            self._set_advanced_readonly(True)
+        else:
+            self._set_advanced_readonly(False)
         if config is not None:
             self._load_config_into_fields(config)
             self.alarm_settings = AlarmStore().load()
@@ -384,6 +400,7 @@ class SetupWindow(QMainWindow):
         self._settings_mode = False
         self._base_config = None
         self._readonly = False
+        self._set_advanced_readonly(False)
         for button in (self.btn_connect, self.btn_save, self.btn_new, self.btn_delete):
             button.show()
         self.btn_apply.hide()
@@ -434,6 +451,8 @@ class SetupWindow(QMainWindow):
                 "max_mbps": interface.max_mbps,
             })
             self.selected_list.addItem(item)
+        if self.selected_list.count():
+            self.selected_list.setCurrentRow(0)
 
     def _on_close_event(self, event) -> None:
         if self._settings_mode:
@@ -448,8 +467,19 @@ class SetupWindow(QMainWindow):
     def _build_advanced_tab(self, parent_layout) -> None:
         from app.profiles import _default_ping_targets
 
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        content = QWidget()
+        content_layout = QVBoxLayout(content)
+        content_layout.setContentsMargins(0, 0, 0, 0)
+        content_layout.setSpacing(10)
+
         grp_snmp = QGroupBox("SNMP & RouterOS API")
         form = QFormLayout(grp_snmp)
+        form.setContentsMargins(12, 12, 12, 12)
+        form.setHorizontalSpacing(12)
+        form.setVerticalSpacing(8)
         self.snmp_port_spin = QSpinBox()
         self.snmp_port_spin.setRange(1, 65535)
         self.snmp_port_spin.setValue(161)
@@ -468,10 +498,12 @@ class SetupWindow(QMainWindow):
         form.addRow("SNMP timeout (s):", self.snmp_timeout_spin)
         form.addRow("SNMP retries:", self.snmp_retries_spin)
         form.addRow("API interval (s):", self.api_interval_spin)
-        parent_layout.addWidget(grp_snmp)
 
         grp_poll = QGroupBox("Polling")
         poll_form = QFormLayout(grp_poll)
+        poll_form.setContentsMargins(12, 12, 12, 12)
+        poll_form.setHorizontalSpacing(12)
+        poll_form.setVerticalSpacing(8)
         self.polling_interval_spin = QDoubleSpinBox()
         self.polling_interval_spin.setRange(0.2, 60.0)
         self.polling_interval_spin.setDecimals(1)
@@ -481,10 +513,12 @@ class SetupWindow(QMainWindow):
         self.history_spin.setValue(120)
         poll_form.addRow("Interval (s):", self.polling_interval_spin)
         poll_form.addRow("History (s):", self.history_spin)
-        parent_layout.addWidget(grp_poll)
 
         grp_ping = QGroupBox("Ping")
         ping_form = QFormLayout(grp_ping)
+        ping_form.setContentsMargins(12, 12, 12, 12)
+        ping_form.setHorizontalSpacing(12)
+        ping_form.setVerticalSpacing(8)
         self.ping_interval_spin = QDoubleSpinBox()
         self.ping_interval_spin.setRange(0.2, 60.0)
         self.ping_interval_spin.setDecimals(1)
@@ -498,19 +532,33 @@ class SetupWindow(QMainWindow):
         ping_form.addRow("Interval (s):", self.ping_interval_spin)
         ping_form.addRow("Timeout (ms):", self.ping_timeout_spin)
         ping_form.addRow("Window (s):", self.ping_window_spin)
-        parent_layout.addWidget(grp_ping)
 
         self.ping_targets_table = QTableWidget(0, 2)
         self.ping_targets_table.setHorizontalHeaderLabels(["Name", "Host"])
         self.ping_targets_table.verticalHeader().setVisible(False)
         self.ping_targets_table.horizontalHeader().setStretchLastSection(True)
         self.ping_targets_table.setColumnWidth(0, 180)
+        self.ping_targets_table.setMinimumHeight(160)
+        self.ping_targets_table.setMaximumHeight(220)
         self._load_ping_targets(_default_ping_targets())
-        parent_layout.addWidget(QLabel("Ping targets:"))
-        parent_layout.addWidget(self.ping_targets_table)
 
         grp_oids = QGroupBox("OIDs")
-        oid_form = QFormLayout(grp_oids)
+        oid_layout = QVBoxLayout(grp_oids)
+        oid_layout.setContentsMargins(12, 12, 12, 12)
+        oid_layout.setSpacing(8)
+        oid_scan_row = QHBoxLayout()
+        self.btn_scan_oids = QPushButton("Pindai OID via SNMP")
+        self.btn_scan_oids.setObjectName("primaryBtn")
+        oid_scan_hint = QLabel("Mendeteksi OID kesehatan yang tersedia pada router.")
+        oid_scan_hint.setObjectName("muted")
+        oid_scan_row.addWidget(self.btn_scan_oids)
+        oid_scan_row.addWidget(oid_scan_hint, 1)
+        oid_layout.addLayout(oid_scan_row)
+
+        oid_form = QFormLayout()
+        oid_form.setContentsMargins(12, 12, 12, 12)
+        oid_form.setHorizontalSpacing(12)
+        oid_form.setVerticalSpacing(8)
         self.oid_temperature_edit = QLineEdit()
         self.oid_voltage_edit = QLineEdit()
         self.oid_cpu_edit = QLineEdit()
@@ -519,13 +567,144 @@ class SetupWindow(QMainWindow):
         oid_form.addRow("Voltage:", self.oid_voltage_edit)
         oid_form.addRow("CPU:", self.oid_cpu_edit)
         oid_form.addRow("Active users:", self.oid_active_users_edit)
-        parent_layout.addWidget(grp_oids)
+        oid_layout.addLayout(oid_form)
+
+        grp_targets = QGroupBox("Ping targets")
+        targets_layout = QVBoxLayout(grp_targets)
+        targets_layout.setContentsMargins(12, 12, 12, 12)
+        targets_layout.setSpacing(8)
+        targets_hint = QLabel("Target digunakan untuk mengukur latensi dan kehilangan paket.")
+        targets_hint.setObjectName("muted")
+        targets_hint.setWordWrap(True)
+        targets_layout.addWidget(targets_hint)
+        targets_layout.addWidget(self.ping_targets_table)
+        ping_target_actions = QHBoxLayout()
+        ping_target_actions.setSpacing(6)
+        self.btn_ping_target_add = QPushButton("Tambah")
+        self.btn_ping_target_edit = QPushButton("Edit")
+        self.btn_ping_target_save = QPushButton("Simpan")
+        self.btn_ping_target_remove = QPushButton("Hapus")
+        self.btn_ping_target_save.setObjectName("primaryBtn")
+        ping_target_actions.addWidget(self.btn_ping_target_add)
+        ping_target_actions.addWidget(self.btn_ping_target_edit)
+        ping_target_actions.addWidget(self.btn_ping_target_save)
+        ping_target_actions.addWidget(self.btn_ping_target_remove)
+        ping_target_actions.addStretch(1)
+        targets_layout.addLayout(ping_target_actions)
+
+        grid = QGridLayout()
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(10)
+        grid.addWidget(grp_snmp, 0, 0)
+        grid.addWidget(grp_poll, 1, 0)
+        grid.addWidget(grp_ping, 2, 0)
+        grid.addWidget(grp_targets, 0, 1)
+        grid.addWidget(grp_oids, 1, 1)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        grid.setRowStretch(3, 1)
+        content_layout.addLayout(grid)
+        content_layout.addStretch(1)
+
+        scroll.setWidget(content)
+        parent_layout.addWidget(scroll, 1)
+
+        self.ping_targets_table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.ping_targets_table.setSelectionMode(QTableWidget.SingleSelection)
+        self.ping_targets_table.setEditTriggers(QTableWidget.DoubleClicked | QTableWidget.SelectedClicked)
+        self.btn_ping_target_add.clicked.connect(self._add_ping_target)
+        self.btn_ping_target_edit.clicked.connect(self._edit_ping_target)
+        self.btn_ping_target_save.clicked.connect(self._save_ping_targets)
+        self.btn_ping_target_remove.clicked.connect(self._remove_ping_target)
+        self.btn_scan_oids.clicked.connect(self._scan_oids)
+
+    def _set_advanced_readonly(self, readonly: bool) -> None:
+        widgets = (
+            getattr(self, "snmp_port_spin", None),
+            getattr(self, "snmp_timeout_spin", None),
+            getattr(self, "snmp_retries_spin", None),
+            getattr(self, "api_interval_spin", None),
+            getattr(self, "polling_interval_spin", None),
+            getattr(self, "history_spin", None),
+            getattr(self, "ping_interval_spin", None),
+            getattr(self, "ping_timeout_spin", None),
+            getattr(self, "ping_window_spin", None),
+            getattr(self, "ping_targets_table", None),
+            getattr(self, "oid_temperature_edit", None),
+            getattr(self, "oid_voltage_edit", None),
+            getattr(self, "oid_cpu_edit", None),
+            getattr(self, "oid_active_users_edit", None),
+            getattr(self, "btn_scan_oids", None),
+        )
+        for widget in widgets:
+            if widget is not None:
+                widget.setEnabled(not readonly)
+        for name in (
+            "btn_ping_target_add",
+            "btn_ping_target_edit",
+            "btn_ping_target_save",
+            "btn_ping_target_remove",
+        ):
+            button = getattr(self, name, None)
+            if button is not None:
+                button.setEnabled(not readonly)
 
     def _load_ping_targets(self, targets) -> None:
         self.ping_targets_table.setRowCount(len(targets))
         for row, target in enumerate(targets):
             self.ping_targets_table.setItem(row, 0, QTableWidgetItem(target.name))
             self.ping_targets_table.setItem(row, 1, QTableWidgetItem(target.host))
+
+    def _add_ping_target(self) -> None:
+        if getattr(self, "_readonly", False):
+            return
+        row = self.ping_targets_table.rowCount()
+        self.ping_targets_table.insertRow(row)
+        self.ping_targets_table.setItem(row, 0, QTableWidgetItem("Target baru"))
+        self.ping_targets_table.setItem(row, 1, QTableWidgetItem(""))
+        self.ping_targets_table.setCurrentCell(row, 0)
+        self.ping_targets_table.editItem(self.ping_targets_table.item(row, 0))
+        self._set_status("Target baru ditambahkan. Isi nama dan host, lalu pilih Simpan.", "#38BDF8")
+
+    def _edit_ping_target(self) -> None:
+        if getattr(self, "_readonly", False):
+            return
+        row = self.ping_targets_table.currentRow()
+        if row < 0:
+            self._set_status("Pilih target yang ingin diedit.", "#F59E0B")
+            return
+        column = self.ping_targets_table.currentColumn()
+        if column < 0:
+            column = 0
+        self.ping_targets_table.setCurrentCell(row, column)
+        self.ping_targets_table.editItem(self.ping_targets_table.item(row, column))
+
+    def _save_ping_targets(self) -> None:
+        if getattr(self, "_readonly", False):
+            return
+        for row in range(self.ping_targets_table.rowCount()):
+            name_item = self.ping_targets_table.item(row, 0)
+            host_item = self.ping_targets_table.item(row, 1)
+            name = name_item.text().strip() if name_item is not None else ""
+            host = host_item.text().strip() if host_item is not None else ""
+            if not host:
+                self.ping_targets_table.setCurrentCell(row, 1)
+                self._set_status("Host ping target tidak boleh kosong.", "#EF4444")
+                return
+            name_item.setText(name or host)
+            host_item.setText(host)
+        self._set_status(f"{self.ping_targets_table.rowCount()} target ping berhasil disimpan.", "#22C55E")
+
+    def _remove_ping_target(self) -> None:
+        if getattr(self, "_readonly", False):
+            return
+        row = self.ping_targets_table.currentRow()
+        if row < 0:
+            self._set_status("Pilih target yang ingin dihapus.", "#F59E0B")
+            return
+        self.ping_targets_table.removeRow(row)
+        self._set_status("Target ping dihapus.", "#22C55E")
 
     def _collect_ping_targets(self):
         from app.profiles import PingTargetChoice
@@ -544,10 +723,15 @@ class SetupWindow(QMainWindow):
     def _on_monitored_selected(self) -> None:
         row = self.selected_list.currentRow()
         if row < 0:
+            self.iface_max_spin.setValue(0.0)
             return
         data = self.selected_list.item(row).data(Qt.UserRole)
-        if isinstance(data, dict):
-            self.iface_max_spin.setValue(float(data.get("max_mbps", 0) or 0))
+        max_mbps = (
+            float(data.get("max_mbps", 0) or 0)
+            if isinstance(data, dict)
+            else 0.0
+        )
+        self.iface_max_spin.setValue(max_mbps)
 
     def _on_iface_max_changed(self, value: float) -> None:
         row = self.selected_list.currentRow()
@@ -585,12 +769,26 @@ class SetupWindow(QMainWindow):
     def _sound_choices(self, extra: str = "") -> list[str]:
         settings = getattr(self, "alarm_settings", AlarmSettings())
         choices = [DEFAULT_ALARM_SOUND, DEFAULT_WARNING_SOUND]
+        sound_dir = resource_path("assets/Sounds")
+        if sound_dir.is_dir():
+            choices.extend(
+                f"bundled:assets/Sounds/{path.name}"
+                for path in sorted(sound_dir.iterdir(), key=lambda item: item.name.casefold())
+                if path.is_file() and path.suffix.lower() in {".mp3", ".wav", ".ogg"}
+            )
+        upload_dir = user_dir() / "alarms"
+        if upload_dir.is_dir():
+            choices.extend(
+                f"custom:alarms/{path.name}"
+                for path in sorted(upload_dir.iterdir(), key=lambda item: item.name.casefold())
+                if path.is_file() and path.suffix.lower() in {".mp3", ".wav", ".ogg"}
+            )
         candidates = ([extra] if extra else []) + [r.sound for r in settings.log_rules]
         candidates.append(settings.ping_warning_sound)
         for sound in candidates:
             if sound and sound not in choices:
                 choices.append(sound)
-        return choices
+        return list(dict.fromkeys(choices))
 
     def _make_sound_combo(self, current: str = "") -> QComboBox:
         combo = QComboBox()
@@ -609,6 +807,7 @@ class SetupWindow(QMainWindow):
         combo.setCurrentIndex(index)
 
     def _build_alarm_tab_widgets(self, parent_layout=None) -> None:
+        self._audio_source_path: Path | None = None
         parent = None
         if parent_layout is None:
             parent = QWidget()
@@ -618,7 +817,6 @@ class SetupWindow(QMainWindow):
         note = QLabel("Aturan log hanya dipakai RouterOS V6/V7. SwOS dan SNMP lain memakai warning ping.")
         note.setWordWrap(True)
         note.setStyleSheet("color: #94a3b8;")
-        parent_layout.addWidget(note)
 
         self.alarm_rules_table = QTableWidget(0, 5)
         self.alarm_rules_table.setHorizontalHeaderLabels(
@@ -627,37 +825,108 @@ class SetupWindow(QMainWindow):
         self.alarm_rules_table.setSelectionBehavior(QTableWidget.SelectRows)
         self.alarm_rules_table.verticalHeader().setVisible(False)
         self.alarm_rules_table.horizontalHeader().setStretchLastSection(True)
+        self.alarm_rules_table.setStyleSheet(
+            "QTableWidget::item { padding: 2px 6px; }"
+        )
         self.alarm_rules_table.setColumnWidth(0, 60)
         self.alarm_rules_table.setColumnWidth(1, 260)
         self.alarm_rules_table.setColumnWidth(2, 240)
         self.alarm_rules_table.setColumnWidth(3, 90)
-        parent_layout.addWidget(self.alarm_rules_table, 1)
+
+        self.audio_group = QGroupBox("Audio List")
+        audio_layout = QVBoxLayout(self.audio_group)
+        audio_file_row = QHBoxLayout()
+        self.audio_source_edit = QLineEdit()
+        self.audio_source_edit.setReadOnly(True)
+        self.audio_source_edit.setPlaceholderText("Pilih file audio .mp3, .wav, atau .ogg")
+        audio_file_row.addWidget(self.audio_source_edit, 1)
+        self.btn_browse_audio = QPushButton("Cari audio")
+        self.btn_browse_audio.clicked.connect(self._browse_audio)
+        audio_file_row.addWidget(self.btn_browse_audio)
+        self.btn_upload_audio = QPushButton("Unggah audio")
+        self.btn_upload_audio.setEnabled(False)
+        self.btn_upload_audio.clicked.connect(self._upload_audio)
+        audio_file_row.addWidget(self.btn_upload_audio)
+        audio_layout.addLayout(audio_file_row)
+
+        self.audio_list = QListWidget()
+        self.audio_list.setStyleSheet("QListWidget::item { padding: 2px 6px; }")
+        self.audio_list.setMinimumHeight(116)
+        self.audio_list.currentItemChanged.connect(self._update_audio_buttons)
+        audio_layout.addWidget(self.audio_list, 1)
+        audio_actions = QHBoxLayout()
+        self.btn_test_audio = QPushButton("Test audio")
+        self.btn_test_audio.setEnabled(False)
+        self.btn_test_audio.clicked.connect(self._test_selected_audio)
+        audio_actions.addWidget(self.btn_test_audio)
+        self.btn_delete_audio = QPushButton("Hapus audio")
+        self.btn_delete_audio.setEnabled(False)
+        self.btn_delete_audio.clicked.connect(self._delete_selected_audio)
+        audio_actions.addWidget(self.btn_delete_audio)
+        audio_actions.addStretch(1)
+        audio_layout.addLayout(audio_actions)
 
         actions = QHBoxLayout()
         self.btn_add_rule = QPushButton("Tambah aturan")
-        self.btn_upload_audio = QPushButton("Unggah audio")
         self.btn_remove_rule = QPushButton("Hapus aturan")
         self.btn_apply_alarms = QPushButton("Simpan pengaturan alarm")
         self.btn_apply_alarms.setObjectName("primaryBtn")
-        for button in (self.btn_add_rule, self.btn_upload_audio, self.btn_remove_rule, self.btn_apply_alarms):
+        for button in (self.btn_add_rule, self.btn_remove_rule, self.btn_apply_alarms):
             actions.addWidget(button)
         actions.addStretch(1)
-        parent_layout.addLayout(actions)
 
-        ping_group = QGroupBox("Peringatan ping / DNS")
-        ping_layout = QVBoxLayout(ping_group)
+        self.ping_group = QGroupBox("Peringatan ping / DNS")
+        ping_layout = QVBoxLayout(self.ping_group)
+        ping_hint = QLabel(
+            "Peringatan diputar saat packet loss pada salah satu target ping melebihi 1%."
+        )
+        ping_hint.setObjectName("muted")
+        ping_hint.setWordWrap(True)
+        ping_layout.addWidget(ping_hint)
         self.ping_enabled_check = QCheckBox("Aktifkan warning saat packet loss > 1%")
         self.ping_sound_combo = self._make_sound_combo(DEFAULT_WARNING_SOUND)
         ping_layout.addWidget(self.ping_enabled_check)
-        ping_layout.addWidget(QLabel("Suara peringatan:"))
-        ping_layout.addWidget(self.ping_sound_combo)
-        parent_layout.addWidget(ping_group)
+        ping_sound_row = QHBoxLayout()
+        ping_sound_row.addWidget(QLabel("Suara peringatan:"))
+        ping_sound_row.addWidget(self.ping_sound_combo, 1)
+        self.btn_test_ping_sound = self._make_audio_test_button(
+            self._test_ping_warning_sound
+        )
+        ping_sound_row.addWidget(self.btn_test_ping_sound)
+        ping_layout.addLayout(ping_sound_row)
+        ping_layout.addStretch(1)
+
+        columns = QHBoxLayout()
+        columns.setContentsMargins(0, 0, 0, 0)
+        columns.setSpacing(12)
+        audio_column = QVBoxLayout()
+        audio_column.setSpacing(10)
+        audio_column.addWidget(self.audio_group, 1)
+        audio_column.addWidget(self.ping_group)
+        rules_column = QVBoxLayout()
+        rules_column.setSpacing(8)
+        rules_column.addWidget(note)
+        rules_column.addWidget(self.alarm_rules_table, 1)
+        rules_column.addLayout(actions)
+        columns.addLayout(audio_column, 2)
+        columns.addLayout(rules_column, 3)
+        parent_layout.addLayout(columns, 1)
 
         self.btn_add_rule.clicked.connect(lambda: self._add_alarm_rule())
-        self.btn_upload_audio.clicked.connect(lambda: self._upload_audio())
         self.btn_remove_rule.clicked.connect(self._remove_alarm_rule)
-        self.btn_apply_alarms.clicked.connect(self._apply_settings)
+        self.btn_apply_alarms.clicked.connect(self._save_alarm_settings)
         self._load_alarm_settings(getattr(self, "alarm_settings", AlarmStore().default()))
+        self._refresh_audio_list()
+
+    def _make_audio_test_button(self, callback, compact: bool = False) -> QPushButton:
+        button = QPushButton("Uji" if compact else "Uji suara")
+        button.setIcon(qta.icon("fa5s.play", color="#38bdf8"))
+        if compact:
+            button.setFixedSize(72, 28)
+        else:
+            button.setFixedSize(100, 30)
+        button.clicked.connect(callback)
+        return button
 
     def _add_alarm_rule(self, rule: AlarmRule | None = None) -> None:
         if rule is None:
@@ -683,9 +952,18 @@ class SetupWindow(QMainWindow):
         cooldown.setValue(rule.cooldown_s)
         table.setCellWidget(row, 3, cooldown)
 
-        test_btn = QPushButton("Test")
-        test_btn.clicked.connect(lambda _checked=False, r=row: self._test_alarm_rule(r))
-        table.setCellWidget(row, 4, test_btn)
+        test_btn = self._make_audio_test_button(
+            lambda _checked=False, r=row: self._test_alarm_rule(r),
+            compact=True,
+        )
+        test_cell = QWidget()
+        test_layout = QHBoxLayout(test_cell)
+        test_layout.setContentsMargins(0, 0, 0, 0)
+        test_layout.addStretch(1)
+        test_layout.addWidget(test_btn)
+        test_layout.addStretch(1)
+        table.setCellWidget(row, 4, test_cell)
+        table.setRowHeight(row, 36)
 
     def _load_alarm_settings(self, settings: AlarmSettings) -> None:
         self.alarm_settings = settings
@@ -710,7 +988,7 @@ class SetupWindow(QMainWindow):
             sound_combo = self.alarm_rules_table.cellWidget(row, 2)
             sound = sound_combo.currentText() if sound_combo is not None else DEFAULT_ALARM_SOUND
             cooldown_widget = self.alarm_rules_table.cellWidget(row, 3)
-            cooldown = float(cooldown_widget.value()) if cooldown_widget is not None else 30.0
+            cooldown = float(cooldown_widget.value()) if cooldown_widget is not None else 3.0
             rule_id = str(phrase_item.data(Qt.UserRole) or uuid.uuid4().hex[:8])
             rules.append(AlarmRule(
                 id=rule_id,
@@ -752,7 +1030,7 @@ class SetupWindow(QMainWindow):
             return None
         return candidate
 
-    def _upload_audio(self) -> str | None:
+    def _browse_audio(self) -> Path | None:
         selected, _ = QFileDialog.getOpenFileName(
             self, "Pilih audio alarm", "", "Audio (*.mp3 *.wav *.ogg)"
         )
@@ -762,21 +1040,168 @@ class SetupWindow(QMainWindow):
         if source is None:
             self._set_status("Audio harus .mp3/.wav/.ogg dan maksimal 2 MB.")
             return None
-        relative = f"alarms/{uuid.uuid4().hex}{source.suffix.lower()}"
-        target = user_dir() / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, target)
+        self._audio_source_path = source
+        self.audio_source_edit.setText(str(source))
+        self.btn_upload_audio.setEnabled(True)
+        self._set_status(f"Audio dipilih: {source.name}. Klik Unggah audio.", "#38BDF8")
+        return source
+
+    def _upload_audio(self) -> str | None:
+        source = self._validate_audio_upload(
+            self._audio_source_path
+        ) if self._audio_source_path is not None else None
+        if source is None:
+            self._set_status("Pilih file audio sebelum mengunggah.")
+            return None
+
+        upload_dir = user_dir() / "alarms"
+        target = upload_dir / source.name
+        try:
+            upload_dir.mkdir(parents=True, exist_ok=True)
+            if source.resolve() != target.resolve():
+                index = 1
+                while target.exists():
+                    target = upload_dir / f"{source.stem} ({index}){source.suffix.lower()}"
+                    index += 1
+                shutil.copy2(source, target)
+        except OSError as exc:
+            self._set_status(f"Gagal mengunggah audio: {exc}")
+            return None
+
+        choice = f"custom:alarms/{target.name}"
+        for combo in self._sound_combos():
+            if combo.findText(choice) < 0:
+                combo.addItem(choice)
+        self._refresh_audio_list(choice)
+        self._audio_source_path = None
+        self.audio_source_edit.clear()
+        self.btn_upload_audio.setEnabled(False)
+        self._set_status(f"Audio tersimpan: {target.name}", "#22C55E")
+        return choice
+
+    def _sound_combos(self) -> list[QComboBox]:
+        combos = []
         table = getattr(self, "alarm_rules_table", None)
         if table is not None:
             for row in range(table.rowCount()):
                 combo = table.cellWidget(row, 2)
                 if isinstance(combo, QComboBox):
-                    self._set_combo_value(combo, relative)
+                    combos.append(combo)
         ping_combo = getattr(self, "ping_sound_combo", None)
-        if ping_combo is not None:
-            self._set_combo_value(ping_combo, relative)
-        self._set_status(f"Audio tersimpan: {source.name}", "#22C55E")
-        return relative
+        if isinstance(ping_combo, QComboBox):
+            combos.append(ping_combo)
+        return combos
+
+    def _refresh_audio_list(self, select_choice: str = "") -> None:
+        self.audio_list.clear()
+        sound_dir = resource_path("assets/Sounds")
+        if sound_dir.is_dir():
+            for path in sorted(sound_dir.iterdir(), key=lambda item: item.name.casefold()):
+                if path.is_file() and path.suffix.lower() in {".mp3", ".wav", ".ogg"}:
+                    choice = f"bundled:assets/Sounds/{path.name}"
+                    item = QListWidgetItem(f"{path.name}  ·  Bawaan")
+                    item.setData(Qt.UserRole, choice)
+                    item.setData(Qt.UserRole + 1, False)
+                    item.setToolTip(str(path))
+                    self.audio_list.addItem(item)
+
+        upload_dir = user_dir() / "alarms"
+        if upload_dir.is_dir():
+            for path in sorted(upload_dir.iterdir(), key=lambda item: item.name.casefold()):
+                if path.is_file() and path.suffix.lower() in {".mp3", ".wav", ".ogg"}:
+                    choice = f"custom:alarms/{path.name}"
+                    item = QListWidgetItem(f"{path.name}  ·  Unggahan")
+                    item.setData(Qt.UserRole, choice)
+                    item.setData(Qt.UserRole + 1, True)
+                    item.setToolTip(str(path))
+                    self.audio_list.addItem(item)
+
+        if select_choice:
+            for row in range(self.audio_list.count()):
+                item = self.audio_list.item(row)
+                if item.data(Qt.UserRole) == select_choice:
+                    self.audio_list.setCurrentItem(item)
+                    break
+        self._update_audio_buttons()
+
+    def _update_audio_buttons(self, current=None, _previous=None) -> None:
+        item = current or self.audio_list.currentItem()
+        self.btn_test_audio.setEnabled(item is not None)
+        self.btn_delete_audio.setEnabled(
+            item is not None and bool(item.data(Qt.UserRole + 1))
+        )
+
+    def _test_selected_audio(self) -> None:
+        item = self.audio_list.currentItem()
+        if item is None:
+            self._set_status("Pilih audio yang akan diuji.")
+            return
+        from app import ui as ui_module
+
+        filename = item.text().split("  ·  ")[0]
+        playable = ui_module._play_sound(str(item.data(Qt.UserRole)))
+        if playable is False:
+            self._set_status("Audio tidak dapat diputar. Periksa file dan dukungan multimedia.")
+            return
+        self._set_status(f"Menguji audio: {filename}", "#38BDF8")
+        player = ui_module._alarm_player
+        QTimer.singleShot(500, lambda: self._report_audio_test_result(player, filename))
+
+    def _test_ping_warning_sound(self) -> None:
+        from app import ui as ui_module
+
+        choice = self.ping_sound_combo.currentText()
+        playable = ui_module._play_sound(choice, "_warning_player")
+        if playable is False:
+            self._set_status("Suara warning tidak dapat diputar. Periksa file dan dukungan multimedia.")
+            return
+        self._set_status("Menguji suara peringatan ping / DNS...", "#38BDF8")
+        player = ui_module._warning_player
+        QTimer.singleShot(
+            500,
+            lambda: self._report_audio_test_result(player, "warning ping / DNS"),
+        )
+
+    def _report_audio_test_result(self, player, filename: str) -> None:
+        error = getattr(player, "last_error", "")
+        if error:
+            self._set_status(f"Gagal memutar {filename}: {error}")
+        else:
+            self._set_status(f"Audio diputar: {filename}", "#22C55E")
+
+    def _delete_selected_audio(self) -> bool:
+        item = self.audio_list.currentItem()
+        if item is None or not item.data(Qt.UserRole + 1):
+            self._set_status("Pilih audio unggahan yang akan dihapus.")
+            return False
+
+        choice = str(item.data(Qt.UserRole))
+        if any(combo.currentText() == choice for combo in self._sound_combos()):
+            self._set_status("Audio sedang dipakai. Ganti pilihan suara sebelum menghapus.")
+            return False
+        path = user_path(choice.split(":", 1)[1])
+        answer = QMessageBox.question(
+            self,
+            "Hapus audio",
+            f"Hapus audio {path.name}?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if answer != QMessageBox.Yes:
+            return False
+        try:
+            path.unlink()
+        except OSError as exc:
+            self._set_status(f"Gagal menghapus audio: {exc}")
+            return False
+
+        for combo in self._sound_combos():
+            index = combo.findText(choice)
+            if index >= 0:
+                combo.removeItem(index)
+        self._refresh_audio_list()
+        self._set_status(f"Audio dihapus: {path.name}", "#22C55E")
+        return True
 
     def _persist_alarm_settings(self) -> None:
         self.alarm_settings = self._collect_alarm_settings()
@@ -796,6 +1221,10 @@ class SetupWindow(QMainWindow):
         self._persist_alarm_settings()
         self._set_status("Pengaturan diterapkan.", "#22C55E")
         self.settings_applied.emit(self._current_config())
+
+    def _save_alarm_settings(self) -> None:
+        self._persist_alarm_settings()
+        self._set_status("Pengaturan alarm berhasil disimpan.", "#22C55E")
 
     def _on_device_mode_changed(self, mode: str):
         is_swos = (mode or "").strip().lower() == "swos"
@@ -875,6 +1304,8 @@ class SetupWindow(QMainWindow):
                 "max_mbps": iface.max_mbps,
             })
             self.selected_list.addItem(item)
+        if self.selected_list.count():
+            self.selected_list.setCurrentRow(0)
         self._update_quick_info(p)
 
     def _update_quick_info(self, p: RouterProfile):
@@ -991,6 +1422,97 @@ class SetupWindow(QMainWindow):
     # -- network actions ---------------------------------------------------
     def _profile_from_form(self) -> RouterProfile:
         return self._collect_profile()
+
+    @staticmethod
+    def _discover_health_oids(client) -> dict[str, str]:
+        from app.collector import HR_PROCESSOR_LOAD, MT_CPU_LOAD_LEGACY, MT_HOTSPOT_USERS
+        from app.config import DEFAULT_TEMPERATURE_OID, DEFAULT_VOLTAGE_OID
+        from app.snmp_client import SnmpResponseError
+
+        candidates = {
+            "temperature": DEFAULT_TEMPERATURE_OID,
+            "voltage": DEFAULT_VOLTAGE_OID,
+            "cpu": MT_CPU_LOAD_LEGACY,
+            "active_users": MT_HOTSPOT_USERS,
+        }
+        found = {}
+        for field, oid in candidates.items():
+            try:
+                value = client.get([oid]).get(oid)
+            except SnmpResponseError:
+                value = None
+            if isinstance(value, int):
+                found[field] = oid
+
+        if "cpu" not in found:
+            try:
+                cpu_values = client.walk(HR_PROCESSOR_LOAD)
+            except SnmpResponseError:
+                cpu_values = {}
+            cpu_oid = next(
+                (oid for oid, value in cpu_values.items() if isinstance(value, int)),
+                None,
+            )
+            if cpu_oid:
+                found["cpu"] = cpu_oid
+        return found
+
+    def _scan_oids(self) -> None:
+        profile = self._profile_from_form()
+        if not profile.host:
+            self._set_status("Masukkan alamat IP router terlebih dahulu.")
+            return
+        self.btn_scan_oids.setEnabled(False)
+        self._set_status("Memindai OID kesehatan melalui SNMP...", "#38BDF8")
+
+        def scan():
+            from app.snmp_client import SnmpClient
+
+            client = SnmpClient(
+                profile.host,
+                community=profile.community,
+                port=profile.snmp_port,
+                timeout=profile.snmp_timeout,
+                retries=profile.snmp_retries,
+                version=profile.snmp_version,
+            )
+            try:
+                return self._discover_health_oids(client)
+            finally:
+                client.close()
+
+        worker = TaskWorker(scan)
+        worker.result.connect(self._on_oid_scan_result)
+        worker.error.connect(lambda message: self._set_status(message))
+        worker.finished.connect(lambda: self.btn_scan_oids.setEnabled(True))
+        self._workers.append(worker)
+        worker.start()
+
+    def _on_oid_scan_result(self, found: dict[str, str]) -> None:
+        fields = {
+            "temperature": self.oid_temperature_edit,
+            "voltage": self.oid_voltage_edit,
+            "cpu": self.oid_cpu_edit,
+            "active_users": self.oid_active_users_edit,
+        }
+        for name, oid in found.items():
+            fields[name].setText(oid)
+        if not found:
+            self._set_status(
+                "OID kesehatan tidak ditemukan. Periksa SNMP, community, dan akses MIB router."
+            )
+            return
+        labels = {
+            "temperature": "suhu",
+            "voltage": "tegangan",
+            "cpu": "CPU",
+            "active_users": "pengguna aktif",
+        }
+        found_labels = ", ".join(labels[name] for name in found)
+        self._set_status(
+            f"OID ditemukan untuk: {found_labels}. Field yang tidak ditemukan tidak diubah.",
+            "#22C55E",
+        )
 
     def _fetch_identity(self):
         profile = self._profile_from_form()
@@ -1149,21 +1671,60 @@ class SetupWindow(QMainWindow):
         if r < 0 and self.discovered_table.rowCount() > 0:
             r = 0
         if r >= 0:
-            self._add_monitored(self.discovered_table.item(r, 0).text())
+            name_item = self.discovered_table.item(r, 0)
+            speed_item = self.discovered_table.item(r, 1)
+            speed = speed_item.text() if speed_item is not None else ""
+            self._add_monitored(name_item.text(), self._speed_to_mbps(speed))
             return
         for it in self.discovered_table.selectedItems():
             if it.column() == 0:
-                self._add_monitored(it.text())
+                speed_item = self.discovered_table.item(it.row(), 1)
+                speed = speed_item.text() if speed_item is not None else ""
+                self._add_monitored(it.text(), self._speed_to_mbps(speed))
 
-    def _add_monitored(self, name):
+    @staticmethod
+    def _speed_to_mbps(speed: str) -> float:
+        normalized = (speed or "").strip().upper().replace(" ", "")
+        if not normalized or normalized == "-":
+            return 0.0
+        multiplier = 1.0
+        if normalized.endswith("G"):
+            normalized = normalized[:-1]
+            multiplier = 1000.0
+        elif normalized.endswith("M"):
+            normalized = normalized[:-1]
+        try:
+            return max(0.0, float(normalized) * multiplier)
+        except ValueError:
+            return 0.0
+
+    def _add_monitored(self, name: str, max_mbps: float = 0.0):
         name = name.strip()
         if not name:
             return
-        existing = {self.selected_list.item(i).text() for i in range(self.selected_list.count())}
-        if name not in existing:
+        row = next(
+            (i for i in range(self.selected_list.count())
+             if self.selected_list.item(i).text() == name),
+            -1,
+        )
+        if row >= 0:
+            item = self.selected_list.item(row)
+            data = item.data(Qt.UserRole)
+            if not isinstance(data, dict):
+                data = {"name": name, "label": name, "max_mbps": 0.0}
+            if max_mbps > 0 and not float(data.get("max_mbps", 0) or 0):
+                data["max_mbps"] = float(max_mbps)
+                item.setData(Qt.UserRole, data)
+        else:
             item = QListWidgetItem(name)
-            item.setData(Qt.UserRole, {"name": name, "label": name, "max_mbps": 0.0})
+            item.setData(Qt.UserRole, {
+                "name": name,
+                "label": name,
+                "max_mbps": max(0.0, float(max_mbps)),
+            })
             self.selected_list.addItem(item)
+            row = self.selected_list.row(item)
+        self.selected_list.setCurrentRow(row)
 
     def _remove_selected(self):
         for it in self.selected_list.selectedItems():

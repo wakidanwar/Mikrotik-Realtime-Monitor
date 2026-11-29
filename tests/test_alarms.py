@@ -72,12 +72,30 @@ def test_alarm_store_defaults_and_round_trip(tmp_path, monkeypatch):
 
     settings = store.load()
     assert [r.phrase for r in settings.log_rules] == ["radius server is not responding"]
-    assert settings.log_rules[0].sound == "bundled:assets/audio-alarm.mp3"
-    assert settings.ping_warning_sound == "bundled:assets/warning.mp3"
+    assert settings.log_rules[0].sound == "bundled:assets/Sounds/audio-alarm.mp3"
+    assert settings.log_rules[0].cooldown_s == 3.0
+    assert settings.ping_warning_sound == "bundled:assets/Sounds/warning.mp3"
 
     settings.log_rules[0].phrase = "gateway down"
     store.save(settings)
     assert AlarmStore().load().log_rules[0].phrase == "gateway down"
+
+
+def test_alarm_store_uses_three_second_default_for_missing_cooldown(tmp_path):
+    from app.alarms import AlarmStore
+
+    path = tmp_path / "alarm_rules.json"
+    path.write_text(
+        '{"log_rules": ['
+        '{"id": "legacy", "phrase": "legacy rule"},'
+        '{"id": "custom", "phrase": "custom rule", "cooldown_s": 30}'
+        ']}',
+        encoding="utf-8",
+    )
+
+    rules = AlarmStore(path).load().log_rules
+
+    assert [rule.cooldown_s for rule in rules] == [3.0, 30.0]
 
 
 def test_alarm_store_falls_back_to_defaults_for_corrupt_file(tmp_path, monkeypatch):

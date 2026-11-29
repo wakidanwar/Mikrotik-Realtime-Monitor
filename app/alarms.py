@@ -9,8 +9,8 @@ from typing import Any, Iterable
 
 from app.paths import user_dir
 
-DEFAULT_ALARM_SOUND = "bundled:assets/audio-alarm.mp3"
-DEFAULT_WARNING_SOUND = "bundled:assets/warning.mp3"
+DEFAULT_ALARM_SOUND = "bundled:assets/Sounds/audio-alarm.mp3"
+DEFAULT_WARNING_SOUND = "bundled:assets/Sounds/warning.mp3"
 DEFAULT_PHRASE = "radius server is not responding"
 
 
@@ -21,7 +21,7 @@ class AlarmRule:
     name: str = ""
     enabled: bool = True
     sound: str = DEFAULT_ALARM_SOUND
-    cooldown_s: float = 30.0
+    cooldown_s: float = 3.0
 
 
 @dataclass
@@ -46,7 +46,7 @@ class AlarmStore:
                     phrase=DEFAULT_PHRASE,
                     name="RADIUS failure",
                     sound=DEFAULT_ALARM_SOUND,
-                    cooldown_s=30.0,
+                    cooldown_s=3.0,
                 )
             ],
         )
@@ -85,9 +85,9 @@ def _rule_from_data(data: dict[str, Any]) -> AlarmRule | None:
     if not rule_id or not phrase:
         return None
     try:
-        cooldown = float(data.get("cooldown_s", 30.0))
+        cooldown = float(data.get("cooldown_s", 3.0))
     except (TypeError, ValueError):
-        cooldown = 30.0
+        cooldown = 3.0
     return AlarmRule(
         id=rule_id,
         phrase=phrase,

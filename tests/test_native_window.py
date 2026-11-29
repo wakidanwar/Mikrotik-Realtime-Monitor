@@ -14,17 +14,21 @@ from app.profiles import ProfileStore
 from app.setup import SetupWindow
 
 
-def test_monitor_and_setup_windows_have_native_title_bars(tmp_path):
+def test_monitor_and_setup_windows_use_native_frames_without_extra_title_strip(tmp_path):
     app = QApplication.instance() or QApplication([])
     config = AppConfig()
     monitor = ui_module.MonitorWindow(config, MonitorState(config))
     setup = SetupWindow(ProfileStore(str(tmp_path / "routers.json")))
+    users = ui_module.UserDetailPanel(
+        config.router.host, config.router.api, "pppoe",
+    )
 
     for window in (monitor, setup):
         assert not window.windowFlags() & Qt.FramelessWindowHint
-        assert not hasattr(window.title_bar, "min_btn")
-        assert not hasattr(window.title_bar, "max_btn")
-        assert not hasattr(window.title_bar, "close_btn")
+        assert window.windowTitle()
+        assert not hasattr(window, "title_bar")
+    assert users.service_title_label.text() == "PPPoE Users"
+    assert not hasattr(users, "title_bar")
 
 
 def test_log_detail_opens_maximized(monkeypatch):

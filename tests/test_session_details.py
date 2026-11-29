@@ -5,7 +5,7 @@ import threading
 from app.collector import MonitorState, SnmpCollector, SYS_UPTIME, _Plan
 from app.config import ApiConfig, AppConfig
 from app.metrics import count_ip_ranges
-from app.routeros_api import ApiReading, RouterOsApi
+from app.routeros_api import ActiveUser, ApiReading, RouterOsApi
 
 
 class FakeApi:
@@ -13,7 +13,22 @@ class FakeApi:
         self._rows = rows
 
     def path(self, *parts):
-        return list(self._rows.get(parts, []))
+        return FakePath(self._rows.get(parts, []), parts)
+
+
+class FakePath:
+    def __init__(self, rows, parts):
+        self._rows = rows
+        self._parts = parts
+
+    def __iter__(self):
+        return iter(self._rows)
+
+    def __call__(self, command, **kwargs):
+        assert self._parts == ("interface",)
+        assert command == "print"
+        assert kwargs.get("stats") is True
+        return iter(self._rows)
 
 
 def test_count_ip_ranges_handles_ranges_and_single_addresses():
@@ -49,6 +64,99 @@ def test_poll_splits_sessions_and_reads_dhcp_pool():
     assert reading.dhcp_leases == 2
     assert reading.dhcp_pool_size == 5
     assert reading.dhcp_pool_used == 2
+
+
+def test_list_active_users_normalizes_session_counters():
+    api = RouterOsApi("192.0.2.1", ApiConfig())
+    api._api = FakeApi({
+        ("ppp", "active"): [{
+            ".id": "*1",
+            "name": "ppp-user",
+            "service": "pppoe",
+            "address": "10.0.0.2",
+            "bytes": "1024/2048",
+        }, {
+            ".id": "*3",
+            "name": "ppp-stat-user",
+            "service": "pppoe",
+            "address": "10.0.0.4",
+        }, {
+            ".id": "*9",
+            "name": "vpn-user",
+            "service": "l2tp",
+            "address": "10.0.0.9",
+        }],
+        ("interface",): [{
+            "name": "<pppoe-ppp-stat-user>",
+            "tx-byte": "6000",
+            "rx-byte": "7000",
+        }],
+        ("ip", "hotspot", "active"): [{
+            ".id": "*2",
+            "user": "hotspot-user",
+            "address": "10.0.0.3",
+            "bytes-in": "3000",
+            "bytes-out": "4000",
+        }],
+    })
+
+    pppoe = api.list_active_users("pppoe")
+    hotspot = api.list_active_users("hotspot")
+
+    assert pppoe == [
+        ActiveUser("pppoe", "*1", "ppp-user", "10.0.0.2", 2048, 1024),
+        ActiveUser("pppoe", "*3", "ppp-stat-user", "10.0.0.4", 6000, 7000),
+    ]
+    assert hotspot == [ActiveUser("hotspot", "*2", "hotspot-user", "10.0.0.3", 4000, 3000)]
+
+
+def test_pppoe_users_remain_visible_when_interface_stats_are_unsupported(caplog):
+    class UnsupportedStatsPath:
+        def __call__(self, command, **kwargs):
+            raise RuntimeError("unknown parameter stats")
+
+    class ApiWithoutInterfaceStats:
+        def path(self, *parts):
+            if parts == ("ppp", "active"):
+                return FakePath([{
+                    ".id": "*1",
+                    "name": "ppp-user",
+                    "service": "pppoe",
+                    "address": "10.0.0.2",
+                }], parts)
+            return UnsupportedStatsPath()
+
+    api = RouterOsApi("192.0.2.1", ApiConfig())
+    api._api = ApiWithoutInterfaceStats()
+
+    users = api.list_active_users("pppoe")
+
+    assert users == [ActiveUser("pppoe", "*1", "ppp-user", "10.0.0.2")]
+    assert "Unable to read PPPoE interface counters" in caplog.text
+
+
+def test_reconnect_removes_only_the_selected_active_session():
+    class RemovablePath:
+        def __init__(self):
+            self.removed = []
+
+        def remove(self, session_id):
+            self.removed.append(session_id)
+
+    class RemovableApi:
+        def __init__(self):
+            self.paths = {}
+
+        def path(self, *parts):
+            return self.paths.setdefault(parts, RemovablePath())
+
+    fake = RemovableApi()
+    api = RouterOsApi("192.0.2.1", ApiConfig())
+    api._api = fake
+
+    api.reconnect_user("hotspot", "*7")
+
+    assert fake.paths[("ip", "hotspot", "active")].removed == ["*7"]
 
 
 def test_monitor_state_exposes_session_details_in_snapshot():

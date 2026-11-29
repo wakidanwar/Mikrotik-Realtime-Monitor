@@ -37,6 +37,16 @@ class ApiReading:
     logs: list[dict[str, str]] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class ActiveUser:
+    service: str
+    session_id: str
+    name: str
+    address: str
+    tx_bytes: int | None = None
+    rx_bytes: int | None = None
+
+
 class RouterOsApi:
     """Persistent RouterOS API connection with lazy reconnect."""
 
@@ -44,6 +54,7 @@ class RouterOsApi:
         self.host = host
         self.config = config
         self._api = None
+        self._interface_stats_supported: bool | None = None
 
     @property
     def available(self) -> bool:
@@ -106,6 +117,122 @@ class RouterOsApi:
         except Exception:  # noqa: BLE001
             return []
 
+    def list_active_users(
+        self, service: str, *, include_interface_stats: bool = True
+    ) -> list[ActiveUser]:
+        """Return active PPPoE or HotSpot sessions with available byte counters."""
+        paths = {
+            "pppoe": ("ppp", "active"),
+            "hotspot": ("ip", "hotspot", "active"),
+        }
+        if service not in paths:
+            raise ValueError(f"Unsupported active-user service: {service}")
+        if self._api is None:
+            self._api = self._open()
+
+        rows = list(self._api.path(*paths[service]))
+        if service == "pppoe":
+            rows = [
+                row for row in rows
+                if str(row.get("service", "pppoe")).lower() == "pppoe"
+            ]
+
+        users = []
+        for row in rows:
+            tx_bytes = self._byte_counter(row, "bytes-out", "tx-bytes", "sent", "tx-byte")
+            rx_bytes = self._byte_counter(row, "bytes-in", "rx-bytes", "received", "rx-byte")
+            pair = str(row.get("bytes", "") or "").split("/")
+            if len(pair) == 2:
+                rx_bytes = rx_bytes if rx_bytes is not None else self._parse_bytes(pair[0])
+                tx_bytes = tx_bytes if tx_bytes is not None else self._parse_bytes(pair[1])
+            users.append(ActiveUser(
+                service=service,
+                session_id=str(row.get(".id", "") or ""),
+                name=str(row.get("name", row.get("user", "")) or ""),
+                address=str(row.get("address", "") or ""),
+                tx_bytes=tx_bytes,
+                rx_bytes=rx_bytes,
+            ))
+        if service == "pppoe" and include_interface_stats:
+            return self.add_pppoe_interface_counters(users)
+        return users
+
+    def add_pppoe_interface_counters(self, users: list[ActiveUser]) -> list[ActiveUser]:
+        """Attach interface byte counters to PPPoE users that do not expose them."""
+        missing_users = [
+            user for user in users if user.tx_bytes is None or user.rx_bytes is None
+        ]
+        if not missing_users or self._interface_stats_supported is False:
+            return users
+        try:
+            interface_rows = self._api.path("interface")("print", stats=True)
+        except Exception as exc:  # noqa: BLE001 - session rows remain useful without counters
+            self._interface_stats_supported = False
+            log.warning("Unable to read PPPoE interface counters: %s", exc)
+            return users
+
+        self._interface_stats_supported = True
+        interface_counters = {
+            str(row.get("name", "") or ""): row
+            for row in interface_rows
+            if row.get("name")
+        }
+        updated = []
+        for user in users:
+            if user.tx_bytes is not None and user.rx_bytes is not None:
+                updated.append(user)
+                continue
+            counters = next((
+                interface_counters[candidate]
+                for candidate in (
+                    f"<pppoe-{user.name}>", f"pppoe-{user.name}", user.name,
+                )
+                if candidate in interface_counters
+            ), {})
+            updated.append(ActiveUser(
+                service=user.service,
+                session_id=user.session_id,
+                name=user.name,
+                address=user.address,
+                tx_bytes=user.tx_bytes if user.tx_bytes is not None else self._byte_counter(
+                    counters, "tx-byte", "tx-bytes", "bytes-out",
+                ),
+                rx_bytes=user.rx_bytes if user.rx_bytes is not None else self._byte_counter(
+                    counters, "rx-byte", "rx-bytes", "bytes-in",
+                ),
+            ))
+        return updated
+
+    def reconnect_user(self, service: str, session_id: str) -> None:
+        """Disconnect an active session so its client can establish it again."""
+        paths = {
+            "pppoe": ("ppp", "active"),
+            "hotspot": ("ip", "hotspot", "active"),
+        }
+        if service not in paths:
+            raise ValueError(f"Unsupported active-user service: {service}")
+        if not session_id:
+            raise ValueError("An active session ID is required")
+        if self._api is None:
+            self._api = self._open()
+        self._api.path(*paths[service]).remove(session_id)
+
+    @staticmethod
+    def _byte_counter(row: dict, *keys: str) -> int | None:
+        for key in keys:
+            if key in row:
+                value = RouterOsApi._parse_bytes(row[key])
+                if value is not None:
+                    return value
+        return None
+
+    @staticmethod
+    def _parse_bytes(value) -> int | None:
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return None
+
     def poll(self) -> ApiReading:
         """Read one round of values. Raises on connection/protocol errors."""
         if self._api is None:
@@ -131,6 +258,11 @@ class RouterOsApi:
                 rows = list(self._api.path(*menu))
             except Exception:  # menu missing on this router / package disabled
                 continue
+            if field == "pppoe_users":
+                rows = [
+                    row for row in rows
+                    if str(row.get("service", "pppoe")).lower() == "pppoe"
+                ]
             count = len(rows)
             setattr(reading, field, count)
             sessions += count
