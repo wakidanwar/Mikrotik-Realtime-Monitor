@@ -74,18 +74,18 @@ except Exception:  # pragma: no cover - optional multimedia backend
 
 # -- palette (Modern Dark Slate / Obsidian) --------------------------------
 BG = "#0f172a"          # Slate 900
-PANEL = "#1e293b"       # Slate 800
-TOOLBAR = "#0b0f19"     # Deep Header
-INPUT_BG = "#0b0f19"    # Input background
-BORDER = "#334155"      # Slate 700
+PANEL = "#1b2336"       # Card surface
+TOOLBAR = "#0f172a"    # Header
+INPUT_BG = "#1b2336"    # Input background
+BORDER = "#475569"      # Slate 600
 GRID = "#1e293b"        # Chart grid line
 TEXT = "#f8fafc"        # Slate 50
-MUTED = "#94a3b8"       # Slate 400
-ACCENT = "#3b82f6"      # Blue 500
-RX = "#f43f5e"          # Rose 500
+MUTED = "#94a3b8"      # Slate 400
+ACCENT = "#22c55e"      # Emerald 500
+RX = "#ef4444"          # Red 500
 TX = "#38bdf8"          # Sky Blue 400
 PURPLE = "#a855f7"      # Purple 500
-GREEN = "#10b981"       # Emerald 500
+GREEN = "#22c55e"       # Emerald 500
 AMBER = "#f59e0b"       # Amber 500
 RED = "#ef4444"         # Red 500
 CARD = PANEL
@@ -100,8 +100,8 @@ QSS = f"""
 QMainWindow, QDialog, QWidget#root {{ background-color: {BG}; }}
 QWidget {{ color: {TEXT}; font-family: {FONT_UI}; font-size: 11px; }}
 QLabel {{ background: transparent; }}
-QFrame#card {{ background-color: {PANEL}; border: 1px solid {BORDER}; border-radius: 8px; }}
-QFrame#toolbar {{ background-color: {TOOLBAR}; border-bottom: 1px solid {BORDER}; }}
+QFrame#card {{ background-color: {PANEL}; border: 1px solid {BORDER}; border-radius: 10px; }}
+QFrame#toolbar {{ background-color: {TOOLBAR}; border-bottom: 1px solid {BORDER}; border-radius: 0px; }}
 QLabel#title {{ color: {TEXT}; font-size: 14px; font-weight: 700; letter-spacing: 0.3px; }}
 QLabel#subtitle {{ color: {MUTED}; font-size: 11px; }}
 QLabel#section {{ color: {MUTED}; font-size: 10px; font-weight: 700; letter-spacing: 0.8px; }}
@@ -116,7 +116,8 @@ QLabel#pingName {{ color: {TEXT}; font-size: 11px; font-weight: 600; }}
 QLabel#chartTitle {{ color: {TEXT}; font-size: 12px; font-weight: 700; letter-spacing: 0.4px; }}
 QLabel#footer {{ color: {MUTED}; font-size: 10px; font-family: {FONT_MONO}; }}
 QLineEdit, QSpinBox, QComboBox {{ background-color: {INPUT_BG}; color: {TEXT}; border: 1px solid {BORDER}; border-radius: 6px; padding: 4px 8px; font-size: 11px; }}
-QLineEdit:focus, QSpinBox:focus, QComboBox:focus {{ border: 1px solid {ACCENT}; background-color: #0f172a; }}
+QLineEdit:focus, QSpinBox:focus, QComboBox:focus {{ border: 1px solid {ACCENT}; background-color: {INPUT_BG}; }}
+QComboBox {{ combobox-popup: 0; }}
 QComboBox::drop-down {{ border: none; width: 20px; }}
 QComboBox QAbstractItemView {{
     background-color: {INPUT_BG};
@@ -130,6 +131,10 @@ QComboBox QAbstractItemView {{
 QComboBox QAbstractItemView::item {{ padding: 5px 8px; background-color: {INPUT_BG}; color: {TEXT}; }}
 QComboBox QAbstractItemView::item:hover {{ background-color: #1e293b; color: {TX}; }}
 QComboBox QAbstractItemView::item:selected {{ background-color: {ACCENT}; color: #ffffff; }}
+QMenu {{ background-color: {PANEL}; color: {TEXT}; border: 1px solid {BORDER}; border-radius: 6px; padding: 4px; }}
+QMenu::item {{ padding: 6px 12px; border-radius: 4px; }}
+QMenu::item:selected {{ background-color: {ACCENT}; color: #ffffff; }}
+QMenu::separator {{ height: 1px; background: {BORDER}; margin: 4px 0; }}
 QPushButton {{ background-color: #1e293b; color: {TEXT}; border: 1px solid {BORDER}; border-radius: 6px; padding: 5px 12px; font-size: 11px; font-weight: 500; }}
 QPushButton:hover {{ background-color: #334155; border-color: #475569; color: #ffffff; }}
 QPushButton#primaryBtn {{ background-color: #2563eb; color: #ffffff; border: 1px solid #3b82f6; font-weight: 600; }}
@@ -139,6 +144,14 @@ QTableWidget::item, QListWidget::item {{ padding: 5px 8px; border-bottom: 1px so
 QTableWidget::item:selected, QListWidget::item:selected {{ background-color: #1d4ed8; color: #ffffff; }}
 QTableWidget::item:hover {{ background-color: #1e293b; }}
 QHeaderView::section {{ background-color: {TOOLBAR}; color: {MUTED}; border: none; border-bottom: 1px solid {BORDER}; border-right: 1px solid #1e293b; padding: 5px 8px; font-size: 10px; font-weight: 700; }}
+QTabWidget::pane {{ background-color: {BG}; border: 1px solid {BORDER}; border-radius: 8px; top: -1px; }}
+QTabBar::tab {{ background-color: #172033; color: #94a3b8; border: 1px solid {BORDER}; border-bottom: none; border-top-left-radius: 6px; border-top-right-radius: 6px; min-width: 92px; padding: 8px 14px; margin-right: 4px; font-size: 11px; font-weight: 600; }}
+QTabBar::tab:hover {{ background-color: #1e293b; color: #e2e8f0; }}
+QTabBar::tab:selected {{ background-color: #1d4ed8; color: #ffffff; border-color: #60a5fa; }}
+QWidget#setupHint {{ background-color: #0f2745; border: 1px solid #1d4ed8; border-radius: 8px; }}
+QLabel#setupHintTitle {{ color: #e0f2fe; font-size: 12px; font-weight: 700; }}
+QLabel#setupHintText {{ color: #bae6fd; font-size: 11px; }}
+QLabel#emptyState {{ color: #94a3b8; font-size: 11px; padding: 4px 0; }}
 QProgressBar {{ background-color: {INPUT_BG}; border: 1px solid {BORDER}; border-radius: 4px; text-align: center; color: {TEXT}; font-family: {FONT_MONO}; font-size: 10px; }}
 QProgressBar::chunk {{ background-color: {ACCENT}; border-radius: 3px; }}
 QGroupBox {{ border: 1px solid {BORDER}; border-radius: 8px; margin-top: 10px; font-weight: 600; padding-top: 14px; background-color: #131b2e; }}

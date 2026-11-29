@@ -94,13 +94,13 @@ class SetupWindow(QMainWindow):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        self.title_bar = TitleBar("MikroTik Device Manager", "Profile & SNMP Setup")
+        self.title_bar = TitleBar("MikroTik Device Manager", "Pengaturan profil & SNMP")
         root.addWidget(self.title_bar)
 
         body = QWidget()
         body_layout = QVBoxLayout(body)
-        body_layout.setContentsMargins(12, 12, 12, 12)
-        body_layout.setSpacing(10)
+        body_layout.setContentsMargins(16, 16, 16, 16)
+        body_layout.setSpacing(12)
         root.addWidget(body, 1)
 
         # toolbar
@@ -114,21 +114,35 @@ class SetupWindow(QMainWindow):
         tb_icon.setPixmap(qta.icon("fa5s.network-wired", color="#38bdf8").pixmap(18, 18))
         tb.addWidget(tb_icon)
 
-        title = QLabel("MikroTik Device Profiles")
+        title = QLabel("Profil perangkat MikroTik")
         title.setStyleSheet("font-size: 15px; font-weight: 700; color: #f8fafc;")
         tb.addWidget(title)
         tb.addStretch(1)
 
-        self.btn_connect = QPushButton("Connect")
+        self.btn_connect = QPushButton("Hubungkan")
         self.btn_connect.setObjectName("primaryBtn")
-        self.btn_save = QPushButton("Save Profile")
-        self.btn_new = QPushButton("New Profile")
-        self.btn_delete = QPushButton("Delete")
-        self.btn_apply = QPushButton("Apply Settings")
+        self.btn_save = QPushButton("Simpan profil")
+        self.btn_new = QPushButton("Profil baru")
+        self.btn_delete = QPushButton("Hapus")
+        self.btn_apply = QPushButton("Terapkan pengaturan")
         self.btn_apply.hide()
         for b in (self.btn_connect, self.btn_save, self.btn_new, self.btn_delete, self.btn_apply):
             tb.addWidget(b)
         body_layout.addWidget(toolbar)
+
+        hint = QWidget()
+        hint.setObjectName("setupHint")
+        hint_layout = QVBoxLayout(hint)
+        hint_layout.setContentsMargins(14, 10, 14, 10)
+        hint_layout.setSpacing(2)
+        hint_title = QLabel("Mulai dalam tiga langkah")
+        hint_title.setObjectName("setupHintTitle")
+        hint_text = QLabel("1. Isi koneksi router  →  2. Pindai dan pilih interface  →  3. Simpan profil lalu hubungkan")
+        hint_text.setObjectName("setupHintText")
+        hint_text.setWordWrap(True)
+        hint_layout.addWidget(hint_title)
+        hint_layout.addWidget(hint_text)
+        body_layout.addWidget(hint)
 
         self.tabs = QTabWidget()
         body_layout.addWidget(self.tabs, 1)
@@ -146,7 +160,7 @@ class SetupWindow(QMainWindow):
         left.setSpacing(10)
         split.addLayout(left, 1)
 
-        grp_conn = QGroupBox("Connection Settings")
+        grp_conn = QGroupBox("1. Koneksi router")
         self.form = QFormLayout(grp_conn)
         self.form.setLabelAlignment(Qt.AlignRight)
         self.form.setSpacing(7)
@@ -154,15 +168,15 @@ class SetupWindow(QMainWindow):
         self.ros_combo = QComboBox()
         self.ros_combo.addItems(["RouterOS V7", "RouterOS V6", "SwOS"])
         self.ros_combo.setCurrentText("RouterOS V7")
-        self.form.addRow("Device Mode:", self.ros_combo)
+        self.form.addRow("Mode perangkat:", self.ros_combo)
 
         self.host_edit = QLineEdit()
         self.host_edit.setPlaceholderText("192.168.88.1")
-        self.form.addRow("IP Address:", self.host_edit)
+        self.form.addRow("Alamat IP:", self.host_edit)
 
         self.login_edit = QLineEdit()
         self.login_edit.setText("admin")
-        self.form.addRow("Login:", self.login_edit)
+        self.form.addRow("Nama pengguna:", self.login_edit)
 
         self.pw_widget = QWidget()
         pw_row = QHBoxLayout(self.pw_widget)
@@ -171,36 +185,35 @@ class SetupWindow(QMainWindow):
         self.password_edit = QLineEdit()
         self.password_edit.setEchoMode(QLineEdit.Password)
         pw_row.addWidget(self.password_edit, 1)
-        self.btn_toggle_pw = QPushButton("Show")
+        self.btn_toggle_pw = QPushButton("Tampil")
         self.btn_toggle_pw.setFixedWidth(60)
         pw_row.addWidget(self.btn_toggle_pw)
-        self.form.addRow("Password:", self.pw_widget)
+        self.form.addRow("Kata sandi:", self.pw_widget)
 
         self.community_edit = QLineEdit()
         self.community_edit.setText("public")
-        self.form.addRow("SNMP Community:", self.community_edit)
+        self.form.addRow("Komunitas SNMP:", self.community_edit)
 
         self.api_port_spin = QSpinBox()
         self.api_port_spin.setRange(1, 65535)
         self.api_port_spin.setValue(8728)
-        self.form.addRow("API Port:", self.api_port_spin)
+        self.form.addRow("Port API:", self.api_port_spin)
 
         ident_row = QHBoxLayout()
         ident_row.setSpacing(6)
         self.identity_edit = QLineEdit()
         ident_row.addWidget(self.identity_edit, 1)
-        self.btn_fetch_id = QPushButton("Fetch")
+        self.btn_fetch_id = QPushButton("Ambil")
         ident_row.addWidget(self.btn_fetch_id)
-        self.form.addRow("Router Name (Identity):", ident_row)
-        left.addWidget(grp_conn)
-        left.addStretch(1)
+        self.form.addRow("Nama router (identitas):", ident_row)
+        left.addWidget(grp_conn, 1)
 
         # right: saved routers
         right = QVBoxLayout()
         right.setSpacing(10)
         split.addLayout(right, 1)
 
-        grp_routers = QGroupBox("Saved Routers")
+        grp_routers = QGroupBox("Profil tersimpan")
         rl = QVBoxLayout(grp_routers)
         self.routers_table = QTableWidget(0, 5)
         self.routers_table.setHorizontalHeaderLabels(["Identity", "IP Address", "Mode", "SNMP", "Monitored Interfaces"])
@@ -215,13 +228,18 @@ class SetupWindow(QMainWindow):
         self.routers_table.setColumnWidth(2, 70)
         self.routers_table.setColumnWidth(3, 90)
         rl.addWidget(self.routers_table)
+        saved_empty = QLabel("Belum ada profil tersimpan. Isi koneksi di sebelah kiri, lalu pilih Simpan profil.")
+        saved_empty.setObjectName("emptyState")
+        saved_empty.setWordWrap(True)
+        rl.addWidget(saved_empty)
         right.addWidget(grp_routers, 1)
 
-        grp_info = QGroupBox("Selected Profile Summary")
+        grp_info = QGroupBox("Ringkasan profil")
         info_layout = QVBoxLayout(grp_info)
-        self.quick_info = QLabel("No profile selected.")
+        self.quick_info = QLabel("Belum ada profil dipilih. Buat profil baru untuk mulai memantau router.")
         self.quick_info.setWordWrap(True)
         self.quick_info.setStyleSheet("font-size: 11px;")
+        self.quick_info.setMinimumHeight(90)
         info_layout.addWidget(self.quick_info)
         right.addWidget(grp_info)
 
@@ -229,16 +247,16 @@ class SetupWindow(QMainWindow):
         tab_iface = QWidget()
         iface_layout = QVBoxLayout(tab_iface)
         self.tabs.addTab(tab_iface, "Interface")
-        grp_if = QGroupBox("Interfaces")
+        grp_if = QGroupBox("2. Pilih interface untuk dashboard")
         il = QVBoxLayout(grp_if)
         il.setSpacing(8)
 
         scan_row = QHBoxLayout()
-        scan_lbl = QLabel("Interface Discovery:")
+        scan_lbl = QLabel("Pindai port dari router, lalu pindahkan hanya port yang ingin dipantau.")
         scan_lbl.setStyleSheet("color: #94a3b8; font-size: 11px; font-weight: 600;")
         scan_row.addWidget(scan_lbl)
         scan_row.addStretch(1)
-        self.btn_scan = QPushButton("Scan Interfaces")
+        self.btn_scan = QPushButton("Pindai interface")
         self.btn_scan.setObjectName("primaryBtn")
         scan_row.addWidget(self.btn_scan)
         il.addLayout(scan_row)
@@ -246,7 +264,12 @@ class SetupWindow(QMainWindow):
         lists_row = QHBoxLayout()
         lists_row.setSpacing(8)
         left_col = QVBoxLayout()
-        left_col.addWidget(QLabel("Discovered:"))
+        discovered_title = QLabel("Hasil scan dari router")
+        discovered_title.setStyleSheet("font-weight: 700;")
+        left_col.addWidget(discovered_title)
+        discovered_hint = QLabel("Pilih sebuah port, kemudian klik Tambahkan ke dashboard.")
+        discovered_hint.setObjectName("emptyState")
+        left_col.addWidget(discovered_hint)
         self.discovered_table = QTableWidget(0, 2)
         self.discovered_table.setHorizontalHeaderLabels(["Name", "Speed / Type"])
         self.discovered_table.setSelectionBehavior(QTableWidget.SelectRows)
@@ -257,26 +280,32 @@ class SetupWindow(QMainWindow):
         self.discovered_table.setAlternatingRowColors(True)
         self.discovered_table.setColumnWidth(0, 200)
         left_col.addWidget(self.discovered_table, 1)
-        self.btn_use = QPushButton("Use  →")
+        self.btn_use = QPushButton("Tambahkan ke dashboard  →")
         left_col.addWidget(self.btn_use)
         lists_row.addLayout(left_col, 1)
 
         right_col = QVBoxLayout()
-        right_col.addWidget(QLabel("Monitored:"))
+        monitored_title = QLabel("Port yang tampil di dashboard")
+        monitored_title.setStyleSheet("font-weight: 700;")
+        right_col.addWidget(monitored_title)
+        monitored_hint = QLabel("Belum ada port dipilih. Grafik traffic akan dibuat untuk setiap port di daftar ini.")
+        monitored_hint.setObjectName("emptyState")
+        monitored_hint.setWordWrap(True)
+        right_col.addWidget(monitored_hint)
         self.selected_list = QListWidget()
         right_col.addWidget(self.selected_list, 1)
         capacity_row = QHBoxLayout()
-        capacity_row.addWidget(QLabel("Max Mbps:"))
+        capacity_row.addWidget(QLabel("Kapasitas (Mbps):"))
         self.iface_max_spin = QDoubleSpinBox()
         self.iface_max_spin.setRange(0.0, 1_000_000.0)
         self.iface_max_spin.setDecimals(1)
         capacity_row.addWidget(self.iface_max_spin, 1)
         right_col.addLayout(capacity_row)
-        self.btn_remove = QPushButton("Remove")
+        self.btn_remove = QPushButton("Hapus dari dashboard")
         right_col.addWidget(self.btn_remove)
         lists_row.addLayout(right_col, 1)
         il.addLayout(lists_row)
-        iface_layout.addWidget(grp_if)
+        iface_layout.addWidget(grp_if, 1)
 
         # --- Alarm ---------------------------------------------------------
         tab_alarm = QWidget()
@@ -294,6 +323,7 @@ class SetupWindow(QMainWindow):
         self.status_label = QLabel("")
         self.status_label.setWordWrap(True)
         self.status_label.setStyleSheet("color: #ef4444;")
+        self.status_label.setMinimumHeight(28)
         body_layout.addWidget(self.status_label)
 
         # icons (qtawesome)
@@ -322,6 +352,10 @@ class SetupWindow(QMainWindow):
         self.ros_combo.currentTextChanged.connect(self._on_device_mode_changed)
         self.selected_list.itemSelectionChanged.connect(self._on_monitored_selected)
         self.iface_max_spin.valueChanged.connect(self._on_iface_max_changed)
+        self.host_edit.textChanged.connect(self._update_workflow_state)
+        self.selected_list.model().rowsInserted.connect(self._update_workflow_state)
+        self.selected_list.model().rowsRemoved.connect(self._update_workflow_state)
+        self._update_workflow_state()
 
     # -- settings mode -----------------------------------------------------
     def set_settings_mode(self, config, readonly: bool = False, tab: str = "Alarm") -> None:
@@ -526,6 +560,21 @@ class SetupWindow(QMainWindow):
         data["max_mbps"] = float(value)
         item.setData(Qt.UserRole, data)
 
+    def _update_workflow_state(self, *_args) -> None:
+        """Keep the primary action honest while preserving interface-optional profiles."""
+        host_ready = bool(self.host_edit.text().strip())
+        self.btn_connect.setEnabled(host_ready)
+        self.btn_save.setEnabled(host_ready)
+        if not host_ready:
+            message = "Langkah 1 dari 3 · Masukkan alamat IP router untuk melanjutkan."
+        elif self.selected_list.count() == 0:
+            message = "Langkah 2 dari 3 · Pindai interface, lalu pilih port yang ingin ditampilkan di dashboard."
+        else:
+            message = f"Siap dihubungkan · {self.selected_list.count()} interface akan ditampilkan di dashboard."
+        self.btn_connect.setToolTip(message)
+        self.btn_save.setToolTip(message)
+        self._set_status(message, "#38BDF8")
+
     # -- alarm rules -------------------------------------------------------
     def _set_status(self, text: str, color: str = "#EF4444") -> None:
         label = getattr(self, "status_label", None)
@@ -573,7 +622,7 @@ class SetupWindow(QMainWindow):
 
         self.alarm_rules_table = QTableWidget(0, 5)
         self.alarm_rules_table.setHorizontalHeaderLabels(
-            ["Enable", "Kata/Kalimat", "Suara", "Cooldown", "Test"]
+            ["Aktif", "Kata/kondisi", "Suara", "Jeda", "Uji"]
         )
         self.alarm_rules_table.setSelectionBehavior(QTableWidget.SelectRows)
         self.alarm_rules_table.verticalHeader().setVisible(False)
@@ -585,21 +634,22 @@ class SetupWindow(QMainWindow):
         parent_layout.addWidget(self.alarm_rules_table, 1)
 
         actions = QHBoxLayout()
-        self.btn_add_rule = QPushButton("Add rule")
-        self.btn_upload_audio = QPushButton("Upload audio")
-        self.btn_remove_rule = QPushButton("Remove")
-        self.btn_apply_alarms = QPushButton("Apply alarm settings")
+        self.btn_add_rule = QPushButton("Tambah aturan")
+        self.btn_upload_audio = QPushButton("Unggah audio")
+        self.btn_remove_rule = QPushButton("Hapus aturan")
+        self.btn_apply_alarms = QPushButton("Simpan pengaturan alarm")
+        self.btn_apply_alarms.setObjectName("primaryBtn")
         for button in (self.btn_add_rule, self.btn_upload_audio, self.btn_remove_rule, self.btn_apply_alarms):
             actions.addWidget(button)
         actions.addStretch(1)
         parent_layout.addLayout(actions)
 
-        ping_group = QGroupBox("Warning ping / DNS")
+        ping_group = QGroupBox("Peringatan ping / DNS")
         ping_layout = QVBoxLayout(ping_group)
         self.ping_enabled_check = QCheckBox("Aktifkan warning saat packet loss > 1%")
         self.ping_sound_combo = self._make_sound_combo(DEFAULT_WARNING_SOUND)
         ping_layout.addWidget(self.ping_enabled_check)
-        ping_layout.addWidget(QLabel("Suara warning:"))
+        ping_layout.addWidget(QLabel("Suara peringatan:"))
         ping_layout.addWidget(self.ping_sound_combo)
         parent_layout.addWidget(ping_group)
 
@@ -829,12 +879,12 @@ class SetupWindow(QMainWindow):
 
     def _update_quick_info(self, p: RouterProfile):
         lines = [
-            f"Identity: {p.display_name()}",
+            f"Identitas: {p.display_name()}",
             f"IP: {p.host}",
             f"Mode: {p.ros_version}",
             f"SNMP: {p.community}",
-            f"API Port: {p.api_port}",
-            f"Monitored: {len(p.interfaces)} interface(s)",
+            f"Port API: {p.api_port}",
+            f"Dipantau: {len(p.interfaces)} interface",
         ]
         if p.interfaces:
             lines.append("  " + ", ".join(i.name for i in p.interfaces))
@@ -915,7 +965,7 @@ class SetupWindow(QMainWindow):
         self.oid_cpu_edit.clear()
         self.oid_active_users_edit.clear()
         self.status_label.setText("")
-        self.status_label.setStyleSheet("color: #EF4444;")
+        self.status_label.setStyleSheet("color: #ef4444;")
 
     def _delete_profile(self):
         row = self.routers_table.currentRow()
@@ -933,10 +983,10 @@ class SetupWindow(QMainWindow):
     def _toggle_password(self):
         if self.password_edit.echoMode() == QLineEdit.Password:
             self.password_edit.setEchoMode(QLineEdit.Normal)
-            self.btn_toggle_pw.setText("Hide")
+            self.btn_toggle_pw.setText("Sembunyi")
         else:
             self.password_edit.setEchoMode(QLineEdit.Password)
-            self.btn_toggle_pw.setText("Show")
+            self.btn_toggle_pw.setText("Tampil")
 
     # -- network actions ---------------------------------------------------
     def _profile_from_form(self) -> RouterProfile:
@@ -945,11 +995,11 @@ class SetupWindow(QMainWindow):
     def _fetch_identity(self):
         profile = self._profile_from_form()
         if not profile.host:
-            self.status_label.setText("Enter an IP address first.")
-            self.status_label.setStyleSheet("color: #EF4444;")
+            self.status_label.setText("Masukkan alamat IP terlebih dahulu.")
+            self.status_label.setStyleSheet("color: #ef4444;")
             return
         self.status_label.setText("Fetching identity...")
-        self.status_label.setStyleSheet("color: #22C55E;")
+        self.status_label.setStyleSheet("color: #22c55e;")
         self.btn_fetch_id.setEnabled(False)
 
         def fn():
@@ -974,7 +1024,7 @@ class SetupWindow(QMainWindow):
                         return name
                 finally:
                     api.close()
-            raise RuntimeError("Could not fetch identity (SNMP and API both failed).")
+            raise RuntimeError("Identitas router tidak dapat diambil (SNMP dan API gagal).")
 
         worker = TaskWorker(fn)
         worker.result.connect(self._on_identity_result)
@@ -986,20 +1036,20 @@ class SetupWindow(QMainWindow):
     def _on_identity_result(self, value):
         self.identity_edit.setText(str(value))
         self.status_label.setText(f"Identity: {value}")
-        self.status_label.setStyleSheet("color: #22C55E;")
+        self.status_label.setStyleSheet("color: #22c55e;")
 
     def _on_identity_error(self, msg):
         self.status_label.setText(msg)
-        self.status_label.setStyleSheet("color: #EF4444;")
+        self.status_label.setStyleSheet("color: #ef4444;")
 
     def _scan(self):
         profile = self._profile_from_form()
         if not profile.host:
-            self.status_label.setText("Enter an IP address first.")
-            self.status_label.setStyleSheet("color: #EF4444;")
+            self.status_label.setText("Masukkan alamat IP terlebih dahulu.")
+            self.status_label.setStyleSheet("color: #ef4444;")
             return
         self.status_label.setText("Scanning interfaces...")
-        self.status_label.setStyleSheet("color: #22C55E;")
+        self.status_label.setStyleSheet("color: #22c55e;")
         self.btn_scan.setEnabled(False)
         self.discovered_table.setRowCount(0)
 
@@ -1070,7 +1120,7 @@ class SetupWindow(QMainWindow):
                     seen.add(name)
                     out.append((name, speed))
             if not out:
-                raise RuntimeError("No interfaces found (SNMP and API both failed).")
+                raise RuntimeError("Tidak ada interface ditemukan (SNMP dan API gagal).")
             return out
 
         worker = TaskWorker(fn)
@@ -1087,12 +1137,12 @@ class SetupWindow(QMainWindow):
             self.discovered_table.insertRow(row)
             self.discovered_table.setItem(row, 0, QTableWidgetItem(name))
             self.discovered_table.setItem(row, 1, QTableWidgetItem(speed))
-        self.status_label.setText(f"Found {len(items)} interfaces.")
-        self.status_label.setStyleSheet("color: #22C55E;")
+        self.status_label.setText(f"Ditemukan {len(items)} interface.")
+        self.status_label.setStyleSheet("color: #22c55e;")
 
     def _on_scan_error(self, msg):
         self.status_label.setText(msg)
-        self.status_label.setStyleSheet("color: #EF4444;")
+        self.status_label.setStyleSheet("color: #ef4444;")
 
     def _use_selected(self):
         r = self.discovered_table.currentRow()
@@ -1124,29 +1174,29 @@ class SetupWindow(QMainWindow):
         self._persist_alarm_settings()
         profile = self._collect_profile()
         if not profile.host:
-            self.status_label.setText("IP Address is required.")
-            self.status_label.setStyleSheet("color: #EF4444;")
+            self.status_label.setText("Alamat IP wajib diisi.")
+            self.status_label.setStyleSheet("color: #ef4444;")
             return
         if not profile.name:
             profile.name = profile.host
         self.store.add_or_update(profile)
         self._refresh_routers_table()
-        self.status_label.setText(f"Saved profile '{profile.display_name()}'.")
-        self.status_label.setStyleSheet("color: #22C55E;")
+        self.status_label.setText(f"Profil '{profile.display_name()}' tersimpan.")
+        self.status_label.setStyleSheet("color: #22c55e;")
 
     def _connect(self):
         self._persist_alarm_settings()
         profile = self._collect_profile()
         if not profile.host:
-            self.status_label.setText("IP Address is required.")
-            self.status_label.setStyleSheet("color: #EF4444;")
+            self.status_label.setText("Alamat IP wajib diisi.")
+            self.status_label.setStyleSheet("color: #ef4444;")
             return
         if not profile.name:
             profile.name = profile.host
         self.store.add_or_update(profile)
         self._refresh_routers_table()
-        self.status_label.setText("Connecting...")
-        self.status_label.setStyleSheet("color: #22C55E;")
+        self.status_label.setText("Menghubungkan...")
+        self.status_label.setStyleSheet("color: #22c55e;")
         self.connect_requested.emit(profile)
 
     def closeEvent(self, event):

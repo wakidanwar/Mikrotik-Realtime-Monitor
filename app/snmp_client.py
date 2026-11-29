@@ -281,6 +281,8 @@ class SnmpClient:
         SNMPv2c uses GETBULK (many rows per request); SNMPv1 falls back to
         GETNEXT. An agent that rejects GETBULK is retried with GETNEXT.
         """
+        # Internally SNMPv1 is encoded as 0 and SNMPv2c as 1.  GETBULK was
+        # introduced by SNMPv2, so v1 must always use GETNEXT.
         if self.version == 1:
             try:
                 return self._walk_bulk(root, max_rows)
